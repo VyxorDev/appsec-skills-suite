@@ -1,0 +1,83 @@
+[
+  {
+    "id": "CI-PRT-001",
+    "title": "GitHub Actions workflow uses pull_request_target trigger",
+    "category": "ci-supply-chain",
+    "default_severity": "high",
+    "multiline": true,
+    "file_globs": [".github/workflows/*.yml", ".github/workflows/*.yaml", "*.yml", "*.yaml"],
+    "pattern": "(?:\\bpull_request_target\\s*:|\\bon\\s*:\\s*\\[[\\s\\S]{0,200}?\\bpull_request_target\\b)",
+    "exclude_guard": null,
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does the workflow check out untrusted PR head ref code with repository secrets or write tokens?",
+      "Can pull_request (read-only) replace pull_request_target?"
+    ],
+    "remediation_hint": "Prefer pull_request with contents: read and never execute untrusted PR code under pull_request_target."
+  },
+  {
+    "id": "CI-EXPR-001",
+    "title": "Untrusted github.event expression interpolated inside shell run block",
+    "category": "ci-script-injection",
+    "default_severity": "high",
+    "file_globs": [".github/workflows/*.yml", ".github/workflows/*.yaml", "*.yml", "*.yaml"],
+    "pattern": "\\$\\{\\{\\s*github\\.event\\.(?:issue|pull_request|comment|head_commit|commits|review)\\.[^}]+\\}\\}",
+    "exclude_guard": null,
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is this expression inside a shell run: step rather than an env: mapping?",
+      "Can attacker-controlled PR/issue text break out of shell quoting?"
+    ],
+    "remediation_hint": "Pass event fields via env: variables and reference them quoted (\"$VAR\") in the shell."
+  },
+  {
+    "id": "CI-PERM-001",
+    "title": "Overly broad GitHub Actions permissions: write-all",
+    "category": "ci-excessive-permissions",
+    "default_severity": "medium",
+    "file_globs": [".github/workflows/*.yml", ".github/workflows/*.yaml", "*.yml", "*.yaml"],
+    "pattern": "permissions\\s*:\\s*write-all",
+    "exclude_guard": null,
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Does this workflow actually need write access across every scope?",
+      "Can permissions be narrowed to contents: read plus only required job scopes?"
+    ],
+    "remediation_hint": "Set top-level permissions: { contents: read } and grant minimal job-level scopes."
+  },
+  {
+    "id": "IAC-DOCKER-ROOT-001",
+    "title": "Dockerfile runs as root (no non-root USER directive)",
+    "category": "container-misconfig",
+    "default_severity": "medium",
+    "file_globs": ["Dockerfile", "Dockerfile.*"],
+    "pattern": "^FROM\\s+",
+    "exclude_guard": "(?m)^USER\\s+(?!root\\b|0\\b)\\S+",
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["rce"],
+    "triage_questions": [
+      "Is this a final runtime stage lacking a non-root USER directive?",
+      "Can the container drop privileges to a dedicated non-root user?"
+    ],
+    "remediation_hint": "Create a dedicated non-root user and add USER <non-root> in the final stage."
+  },
+  {
+    "id": "IAC-PRIV-001",
+    "title": "Privileged container mode or host-wide 0.0.0.0 bind configured",
+    "category": "iac-misconfig",
+    "default_severity": "medium",
+    "file_globs": ["*compose*.yml", "*compose*.yaml", "Dockerfile", "*.tf", "*.yml", "*.yaml"],
+    "pattern": "(?:privileged\\s*:\\s*true|0\\.0\\.0\\.0)",
+    "exclude_guard": null,
+    "capability_provides": ["admin_access"],
+    "capability_requires": ["internal_network"],
+    "triage_questions": [
+      "Is this service intentionally exposed on all interfaces or running privileged?",
+      "Can privileged: true be removed or binding restricted to 127.0.0.1?"
+    ],
+    "remediation_hint": "Remove privileged: true and bind internal services to loopback or restricted networks."
+  }
+]

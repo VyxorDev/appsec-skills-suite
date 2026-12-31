@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "finding-schema.json",
   "title": "Finding Record",
-  "description": "Unified finding/lead contract shared by skills in appsec-skills-suite.",
+  "description": "Unified finding/lead contract shared by skills and scanners in appsec-skills-suite (v0.2.0 additive).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -43,7 +43,9 @@
         "patch-variant-hunter",
         "boundary-breaker",
         "chain-weaver",
-        "repro-forge"
+        "repro-forge",
+        "scan-rules",
+        "surface-probe"
       ]
     },
     "category": {

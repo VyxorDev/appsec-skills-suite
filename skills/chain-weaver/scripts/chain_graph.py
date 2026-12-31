@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import re
 import sys
 from pathlib import Path
 from typing import Any
+
+TAXONOMY_PATH = Path(__file__).resolve().parents[1] / "references" / "capability-taxonomy.md"
 
 SEVERITY_ORDER = ["info", "low", "medium", "high", "critical"]
 SEVERITY_RANK = {name: idx for idx, name in enumerate(SEVERITY_ORDER)}
@@ -121,6 +124,40 @@ def _validate_primitives(data: Any) -> list[dict[str, Any]]:
         )
 
     return normalized
+
+
+def _load_canonical_tags() -> list[str]:
+    if not TAXONOMY_PATH.is_file():
+        return []
+    tags: list[str] = []
+    in_table = False
+    for line in TAXONOMY_PATH.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## Capability Tags"):
+            in_table = True
+            continue
+        if in_table and line.startswith("## "):
+            break
+        if in_table:
+            match = re.match(r"^\|\s*`([a-z0-9_]+)`\s*\|", line)
+            if match:
+                tags.append(match.group(1))
+    return sorted(dict.fromkeys(tags))
+
+
+def _check_capability_tags(primitives: list[dict[str, Any]], strict: bool) -> list[str]:
+    canonical = _load_canonical_tags()
+    if not canonical:
+        return []
+    canonical_set = set(canonical)
+    messages: list[str] = []
+    for prim in primitives:
+        for field in ("requires", "provides"):
+            for tag in prim[field]:
+                if tag not in canonical_set:
+                    suggestions = difflib.get_close_matches(tag, canonical, n=2, cutoff=0.5)
+                    hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
+                    messages.append(f"Primitive {prim['id']}.{field}: unknown tag {tag!r}.{hint}")
+    return messages
 
 
 def _build_adjacency(primitives: list[dict[str, Any]]) -> dict[str, list[tuple[str, list[str]]]]:
@@ -386,6 +423,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Reject transitions with unsatisfied extra requires tags.",
     )
     parser.add_argument(
+        "--validate-tags",
+        action="store_true",
+        help="Warn on capability tags not listed in capability-taxonomy.md.",
+    )
+    parser.add_argument(
+        "--strict-tags",
+        action="store_true",
+        help="Fail with exit 1 on unknown capability tags (prints closest match suggestions).",
+    )
+    parser.add_argument(
         "--mermaid",
         action="store_true",
         help="Print a Mermaid flowchart LR of discovered chains to stdout.",
@@ -408,6 +455,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         raw_data = json.loads(input_path.read_text(encoding="utf-8"))
         primitives = _validate_primitives(raw_data)
+        if args.validate_tags or args.strict_tags:
+            tag_issues = _check_capability_tags(primitives, strict=bool(args.strict_tags))
+            if tag_issues:
+                for msg in tag_issues:
+                    prefix = "ERROR" if args.strict_tags else "WARN"
+                    print(f"{prefix}: {msg}", file=sys.stderr)
+                if args.strict_tags:
+                    return 1
         chains = discover_chains(
             primitives,
             max_depth=args.max_depth,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Root runner executing all AAIF checks, schema/SARIF evals, skill evals, and E2E pipeline eval."""
+"""Root runner executing all AAIF checks, schema/SARIF evals, skill evals, parity, and E2E pipeline."""
 
 from __future__ import annotations
 
@@ -16,8 +16,10 @@ SUITES: tuple[tuple[str, list[str]], ...] = (
     ("audit-worktree", [sys.executable, "evals/audit-worktree/run_evals.py"]),
     ("patch-variant-hunter", [sys.executable, "evals/patch-variant-hunter/run_evals.py"]),
     ("boundary-breaker", [sys.executable, "evals/boundary-breaker/run_evals.py"]),
+    ("surface-probe", [sys.executable, "evals/surface-probe/run_evals.py"]),
     ("chain-weaver", [sys.executable, "evals/chain-weaver/run_evals.py"]),
     ("repro-forge", [sys.executable, "evals/repro-forge/run_evals.py"]),
+    ("small-model-parity", [sys.executable, "evals/parity/run_parity_evals.py"]),
     ("e2e-pipeline", [sys.executable, "evals/e2e/run_pipeline_eval.py"]),
 )
 
