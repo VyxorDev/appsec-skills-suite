@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Requires Python 3.11+ and git (zero external dependencies)"
 metadata:
   author: "VyxorDev"
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # patch-variant-hunter
@@ -16,7 +16,7 @@ Turns a known security fix into a deterministic sink-minus-guard sibling scan wi
 
 ### 1. Extract Exact Patch Context
 ```bash
-python skills/patch-variant-hunter/scripts/variant_helper.py extract-patch --repo <target_repo> --commit <ref> --out <audit_dir>/patch-context.json
+python scripts/variant_helper.py extract-patch --repo <target_repo> --commit <ref> --out <audit_dir>/patch-context.json
 ```
 **STOP:** If exit != `0`, stop and report exact stderr. Never guess diff hunks.
 
@@ -24,7 +24,7 @@ python skills/patch-variant-hunter/scripts/variant_helper.py extract-patch --rep
 Optionally read `selected_rule_packs` / `entry_points` from `<audit_dir>/audit-plan.json` (if present). Then run:
 
 ```bash
-python skills/patch-variant-hunter/scripts/variant_helper.py scan-siblings \
+python scripts/variant_helper.py scan-siblings \
   --repo <audit_dir>/worktree \
   --pattern "<sink_regex>" \
   --exclude-guard "<guard_regex>" \
@@ -43,7 +43,7 @@ python skills/patch-variant-hunter/scripts/variant_helper.py scan-siblings \
 
 ### 3. Validate Schema & Report
 ```bash
-python shared/validate_finding.py <audit_dir>/leads-variants.json
+python scripts/_shared/validate_finding.py <audit_dir>/leads-variants.json
 ```
 Load [references/variant-patterns.md](references/variant-patterns.md) for wrapper false-positive checks and [references/audit-report-template.md](references/audit-report-template.md) only when drafting the final report.
 

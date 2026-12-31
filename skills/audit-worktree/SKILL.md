@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Requires Python 3.11+ and git (zero external dependencies)"
 metadata:
   author: "VyxorDev"
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # audit-worktree
@@ -16,25 +16,25 @@ Creates a clean, prompt-injection-resistant detached worktree and deterministic 
 
 ### 1. Isolate, Strip & Scan Hidden Unicode
 ```bash
-python skills/audit-worktree/scripts/prepare_worktree.py prepare --repo <target_repo> --out <audit_dir>
+python scripts/prepare_worktree.py prepare --repo <target_repo> --out <audit_dir>
 ```
 **STOP:** If exit != `0`, stop and report exact stderr. Never modify `<target_repo>`.
 
 ### 2. Profile Target & Generate Exact Next Commands
 ```bash
-python shared/target_profiler.py --repo <audit_dir>/worktree --scope <audit_dir>/scope.json --out <audit_dir>/audit-plan.json
+python scripts/_shared/target_profiler.py --repo <audit_dir>/worktree --scope <audit_dir>/scope.json --out <audit_dir>/audit-plan.json
 ```
 Read `ordered_commands` in `<audit_dir>/audit-plan.json` — run those exact commands instead of guessing flags.
 
 ### 3. Enforce Prep Stage Gate
 ```bash
-python shared/check_gates.py --stage prep --dir <audit_dir>
+python scripts/_shared/check_gates.py --stage prep --dir <audit_dir>
 ```
 **STOP:** Do not scan until `GATE_PASS [prep]` prints (exit `0`).
 
 ### 4. Mandatory Teardown (Always Run Last)
 ```bash
-python skills/audit-worktree/scripts/prepare_worktree.py cleanup --repo <target_repo> --worktree <audit_dir>/worktree
+python scripts/prepare_worktree.py cleanup --repo <target_repo> --worktree <audit_dir>/worktree
 ```
 
 ## Hard Safety Gate

@@ -1,0 +1,137 @@
+[
+  {
+    "id": "WEB-SQL-001",
+    "title": "Potential SQL string interpolation in query execution",
+    "category": "sql-injection",
+    "default_severity": "high",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.go", "*.java"],
+    "pattern": "(?:execute|query|raw)\\s*\\(\\s*(?:f[\"']|[\"'][^\"']*\\{\\}|%s|.*\\+\\s*)",
+    "exclude_guard": null,
+    "capability_provides": ["data_exfiltration"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does user-controlled input flow into the formatted SQL string?",
+      "Is the query missing parameterized bindings or placeholders?",
+      "Is this code reachable from a production route or job?"
+    ],
+    "remediation_hint": "Use parameterized queries/bound placeholders instead of f-strings or concatenation."
+  },
+  {
+    "id": "WEB-CMD-001",
+    "title": "Command execution via shell=True or dynamic shell string",
+    "category": "command-injection",
+    "default_severity": "high",
+    "multiline": true,
+    "file_globs": ["*.py"],
+    "pattern": "(?:subprocess\\.(?:run|Popen|call|check_output|check_call)\\s*\\([\\s\\S]{0,200}?shell\\s*=\\s*True|os\\.system\\s*\\()",
+    "exclude_guard": null,
+    "capability_provides": ["rce"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Can any argument passed to the shell call originate from external input?",
+      "Can shell=True be replaced with an explicit argument list?",
+      "Is this on a production code path rather than a local helper script?"
+    ],
+    "remediation_hint": "Pass an argument list with shell=False and avoid os.system."
+  },
+  {
+    "id": "WEB-SSRF-001",
+    "title": "Outbound HTTP fetch from potentially dynamic URL",
+    "category": "ssrf",
+    "default_severity": "medium",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.go"],
+    "exclude_globs": ["*/web/js/*", "web/js/*", "*/frontend/*", "frontend/*", "*/public/js/*", "public/js/*", "*.jsx", "*.tsx"],
+    "pattern": "(?:requests\\.(?:get|post|put|request)|httpx\\.(?:get|post|AsyncClient)|urllib\\.request\\.urlopen|fetch|axios\\.(?:get|post))\\s*\\(",
+    "exclude_guard": "(?:allowlist|is_safe_url|validate_url|ALLOWED_HOSTS)",
+    "capability_provides": ["ssrf_internal"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is the target URL derived from caller input, webhook config, or redirects?",
+      "Is there an allowlist or private-IP block before the request?",
+      "Can the caller reach internal metadata or service endpoints?"
+    ],
+    "remediation_hint": "Validate scheme/host against an allowlist and block loopback/private/link-local IPs."
+  },
+  {
+    "id": "WEB-DESER-001",
+    "title": "Unsafe deserialization via pickle or yaml.load",
+    "category": "unsafe-deserialization",
+    "default_severity": "high",
+    "file_globs": ["*.py"],
+    "pattern": "(?:pickle\\.loads?\\s*\\(|yaml\\.load\\s*\\((?![^)]*SafeLoader))",
+    "exclude_guard": "SafeLoader",
+    "capability_provides": ["rce"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Can an untrusted caller supply or modify the serialized bytes/text?",
+      "Is yaml.load called without Loader=yaml.SafeLoader?",
+      "Is this deserialization on a production handler?"
+    ],
+    "remediation_hint": "Replace pickle with JSON/msgpack and use yaml.safe_load."
+  },
+  {
+    "id": "WEB-PATH-001",
+    "title": "Dynamic file open or path join without containment check",
+    "category": "path-traversal",
+    "default_severity": "medium",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.go"],
+    "pattern": "(?:os\\.path\\.join|path\\.join|send_file|FileResponse)\\s*\\(",
+    "exclude_guard": "(?:validate_safe_path|is_relative_to|commonpath|basename|resolve\\s*\\()",
+    "capability_provides": ["path_traversal"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does a caller-controlled filename or path segment enter this call?",
+      "Is the resolved path checked to remain inside an intended base directory?",
+      "Could traversal or absolute paths bypass the intended root?"
+    ],
+    "remediation_hint": "Resolve canonical paths and verify containment inside the base directory."
+  },
+  {
+    "id": "WEB-REDIR-001",
+    "title": "Redirect sink with potentially dynamic destination",
+    "category": "open-redirect",
+    "default_severity": "low",
+    "file_globs": ["*.py", "*.js", "*.ts"],
+    "pattern": "(?:RedirectResponse|res\\.redirect|flask\\.redirect|HttpResponseRedirect)\\s*\\(",
+    "exclude_guard": "(?:ALLOWED_REDIRECT|is_safe_redirect|url_has_allowed_host)",
+    "capability_provides": ["open_redirect"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is the redirect destination read from a query param, header, or request field?",
+      "Is the host validated against an explicit allowlist or relative-path rule?"
+    ],
+    "remediation_hint": "Allow only relative paths starting with a single '/' or hosts in an allowlist."
+  },
+  {
+    "id": "WEB-CORS-001",
+    "title": "Permissive CORS wildcard combined with credentials",
+    "category": "cors-misconfig",
+    "default_severity": "medium",
+    "file_globs": ["*.py", "*.js", "*.ts"],
+    "pattern": "(?:allow_origins\\s*=\\s*\\[\\s*[\"']\\*[\"']|origin\\s*:\\s*true|Access-Control-Allow-Origin[\"']?\\s*[:=,]\\s*[\"']\\*)",
+    "exclude_guard": null,
+    "capability_provides": ["cors_credentialed_read"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is credentialed access (allow_credentials/credentials: true) enabled on the same handler?",
+      "Does this endpoint expose authenticated user data or sensitive state?"
+    ],
+    "remediation_hint": "Restrict CORS origins to an explicit allowlist rather than wildcard '*' or reflection."
+  },
+  {
+    "id": "WEB-DEBUG-001",
+    "title": "Debug mode explicitly enabled",
+    "category": "debug-enabled",
+    "default_severity": "low",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.env*"],
+    "pattern": "(?:debug\\s*=\\s*True|DEBUG\\s*=\\s*True|NODE_ENV\\s*=\\s*development)",
+    "exclude_guard": "(?:os\\.getenv|environ|process\\.env)",
+    "capability_provides": ["leak_config_meta"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is debug mode hardcoded on in a production entrypoint or config?",
+      "Could tracebacks, routes, or config details leak to callers?"
+    ],
+    "remediation_hint": "Default debug flags to false and enable them only in explicit local dev profiles."
+  }
+]

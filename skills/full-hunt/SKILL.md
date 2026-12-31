@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Requires Python 3.11+ and git (zero external dependencies)"
 metadata:
   author: "VyxorDev"
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # full-hunt
@@ -16,14 +16,14 @@ Lightweight stage router supporting `--mode small` (small/local models via 1-car
 
 | Stage | Skill / Script | Gate Command |
 | --- | --- | --- |
-| 0. Isolate & Plan | `skills/audit-worktree/SKILL.md` + `shared/target_profiler.py` | `python shared/check_gates.py --stage prep --dir <audit_dir>` |
-| 1A. Rule Scan / Variants | `shared/scan_rules.py` (+ `skills/patch-variant-hunter/SKILL.md` if patch exists) | `python shared/check_gates.py --stage scan --dir <audit_dir>` |
-| 1B. Boundaries | `skills/boundary-breaker/SKILL.md` (when CLI/parser surfaces exist) | `python shared/validate_finding.py <audit_dir>/leads-boundary.json` |
-| 1C. Web/API Surface | `skills/surface-probe/SKILL.md` (optional: when URL or OpenAPI spec exists) | `python shared/validate_finding.py <audit_dir>/leads-api.json` |
-| 2. Micro-Triage (`--mode small`) | `shared/triage_queue.py` (`init` → loop `next`/`record` → `export`) | `python shared/check_gates.py --stage triage --dir <audit_dir>` |
-| 3. Chain Discovery | `skills/chain-weaver/SKILL.md` (`--strict-and --strict-tags`) | `python shared/check_gates.py --stage chain --dir <audit_dir>` |
-| 4. Scrub & Repro | `skills/repro-forge/SKILL.md` | `python shared/check_gates.py --stage scrub --dir <audit_dir>` |
-| 5. SARIF Export | `shared/export_sarif.py` | `python shared/check_gates.py --stage sarif --dir <audit_dir>` |
+| 0. Isolate & Plan | `skills/audit-worktree/SKILL.md` + `scripts/_shared/target_profiler.py` | `python scripts/_shared/check_gates.py --stage prep --dir <audit_dir>` |
+| 1A. Rule Scan / Variants | `scripts/_shared/scan_rules.py` (+ `skills/patch-variant-hunter/SKILL.md` if patch exists) | `python scripts/_shared/check_gates.py --stage scan --dir <audit_dir>` |
+| 1B. Boundaries | `skills/boundary-breaker/SKILL.md` (when CLI/parser surfaces exist) | `python scripts/_shared/validate_finding.py <audit_dir>/leads-boundary.json` |
+| 1C. Web/API Surface | `skills/surface-probe/SKILL.md` (optional: when URL or OpenAPI spec exists) | `python scripts/_shared/validate_finding.py <audit_dir>/leads-api.json` |
+| 2. Micro-Triage (`--mode small`) | `scripts/_shared/triage_queue.py` (`init` → loop `next`/`record` → `export`) | `python scripts/_shared/check_gates.py --stage triage --dir <audit_dir>` |
+| 3. Chain Discovery | `skills/chain-weaver/SKILL.md` (`--strict-and --strict-tags`) | `python scripts/_shared/check_gates.py --stage chain --dir <audit_dir>` |
+| 4. Scrub & Repro | `skills/repro-forge/SKILL.md` | `python scripts/_shared/check_gates.py --stage scrub --dir <audit_dir>` |
+| 5. SARIF Export | `scripts/_shared/export_sarif.py` | `python scripts/_shared/check_gates.py --stage sarif --dir <audit_dir>` |
 | 6. Teardown (Always) | `skills/audit-worktree/scripts/prepare_worktree.py cleanup` | Mandatory even if an earlier stage fails |
 
 ## Mode Rules

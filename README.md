@@ -54,6 +54,8 @@ Deterministic offloading eliminates flag guessing, missed stages, malformed sche
 
 ## Installation
 
+**Default (AAIF / per-skill standalone):** Each `skills/<skill-name>/` vendors its own `scripts/_shared/` helpers (zero runtime downloads) and works completely standalone without root `shared/`.
+
 ```bash
 npx skills add VyxorDev/appsec-skills-suite
 ```
@@ -63,6 +65,8 @@ Or copy `skills/<skill-name>/` into:
 - **Claude Code**: `~/.claude/skills/`
 - **Gemini CLI**: `~/.gemini/skills/`
 - **Cursor**: `.cursor/skills/`
+
+**Optional all-in-one bundle:** If you prefer a single combined folder, install `dist/appsec-suite-bundle/` (rebuilt via `python scripts/build_bundle.py`).
 
 Requires **Python 3.11+** and `git`. Zero external `pip` dependencies.
 

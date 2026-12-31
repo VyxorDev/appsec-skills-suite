@@ -1,0 +1,66 @@
+[
+  {
+    "id": "CLI-UTF8-001",
+    "title": "Raw UTF-8 file decoding without BOM or error handling",
+    "category": "parser-edge-case",
+    "default_severity": "low",
+    "file_globs": ["*.py"],
+    "pattern": "(?:read_text|open)\\s*\\([^)]*encoding\\s*=\\s*[\"']utf-8[\"'](?!-sig)",
+    "exclude_guard": "(?:utf-8-sig|UnicodeDecodeError|errors\\s*=)",
+    "capability_provides": ["leak_config_meta"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does this file reader ingest user-provided text or config files?",
+      "Could a UTF-8 BOM prefix or invalid byte sequence crash or silently corrupt parsing?"
+    ],
+    "remediation_hint": "Use encoding='utf-8-sig' for text configs and catch UnicodeDecodeError cleanly."
+  },
+  {
+    "id": "CLI-PATH-001",
+    "title": "Naive POSIX-only path splitting without separator normalization",
+    "category": "parser-edge-case",
+    "default_severity": "low",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.go", "*.rs"],
+    "pattern": "\\.split\\s*\\(\\s*[\"']/[\"']\\s*\\)",
+    "exclude_guard": "(?:replace\\s*\\(\\s*[\"']\\\\\\\\[\"']|PurePosixPath|filepath\\.ToSlash|os\\.path\\.normpath)",
+    "capability_provides": ["path_traversal"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is the split string a filesystem path or URL path?",
+      "Would Windows backslash or mixed separators bypass component checks?"
+    ],
+    "remediation_hint": "Normalize separators with pathlib/normpath before splitting or validating segments."
+  },
+  {
+    "id": "CLI-READ-001",
+    "title": "Potentially unbounded file read into memory",
+    "category": "resource-exhaustion",
+    "default_severity": "low",
+    "file_globs": ["*.py", "*.go", "*.rs"],
+    "pattern": "(?:\\.read_bytes\\s*\\(\\s*\\)|\\.read\\s*\\(\\s*\\)|os\\.ReadFile\\s*\\(|fs::read\\s*\\()",
+    "exclude_guard": "(?:max_bytes|MAX_SIZE|st_size|stat\\s*\\(|size\\s*>|LimitReader)",
+    "capability_provides": ["leak_config_meta"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can an untrusted caller supply an arbitrarily large file path or input?",
+      "Is there a maximum byte-size check before reading the entire file into memory?"
+    ],
+    "remediation_hint": "Enforce an explicit byte limit or stream the file in bounded chunks."
+  },
+  {
+    "id": "CLI-EVAL-001",
+    "title": "Dynamic eval/exec call in CLI or parser module",
+    "category": "code-injection",
+    "default_severity": "high",
+    "file_globs": ["*.py"],
+    "pattern": "\\b(?:eval|exec)\\s*\\(",
+    "exclude_guard": "ast\\.literal_eval",
+    "capability_provides": ["rce"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Does parsed file or CLI argument data reach eval/exec?",
+      "Can ast.literal_eval or JSON parsing replace it?"
+    ],
+    "remediation_hint": "Replace eval/exec with ast.literal_eval or an explicit parser."
+  }
+]
