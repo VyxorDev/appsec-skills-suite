@@ -1,64 +1,47 @@
 ---
 name: boundary-breaker
-description: Run defensive parser, CLI, file-ingestion, encoding/UTF-8 BOM, path-normalization, and boundary-input QA using a deterministic local corpus and bounded differential matrix. Use when testing how parsers or CLI handlers behave on malformed bytes, BOM prefixes, Windows/POSIX path quirks, empty/truncated inputs, hangs, or huge lines. Do NOT use for web app pentesting, patch-variant diffing, or exploit chaining.
+description: Run defensive parser, CLI, file-ingestion, UTF-8 BOM, path-normalization, and hang QA using a deterministic local corpus and bounded differential matrix. Use when testing CLI tools, file readers, or parsers on malformed inputs. Do NOT use for web app pentesting, patch-variant diffing, or exploit chaining.
 license: MIT
 compatibility: "Requires Python 3.11+ (zero external dependencies)"
 metadata:
   author: "VyxorDev"
-  version: "1.0.0"
+  version: "2.0.0"
 ---
 
 # boundary-breaker
 
-Tests parsers, CLI tools, file readers, and path handlers against a reproducible boundary corpus without heavy fuzzing infrastructure or weaponized payloads.
+Tests parsers, CLI tools, and path handlers against a reproducible boundary corpus with timeouts and safe `repro_command` formatting.
 
-## Workflow
+## Small-Model Execution Steps
 
-### 1. Detect Input Surfaces
-Inspect `scope.json` (from `audit-worktree`, if available) or target source files to locate CLI entry points, file readers, text/binary parsers, and path normalizers.
-
-### 2. Generate Deterministic Corpus
-Create a portable corpus containing safe byte files under `files/` and structured path strings in `path_cases.json` (never creates OS-illegal filenames on disk):
-
+### 1. Generate Deterministic Corpus
 ```bash
-python skills/boundary-breaker/scripts/boundary_harness.py generate-corpus --profile <text|path|binary|all> --out <corpus_dir>
+python skills/boundary-breaker/scripts/boundary_harness.py generate-corpus --profile <text|path|binary|all> --out <audit_dir>/corpus
 ```
+**STOP:** If exit != `0`, stop and report exact stderr. Load [references/edge-case-catalog.md](references/edge-case-catalog.md) only if customizing profiles.
 
-Load [references/edge-case-catalog.md](references/edge-case-catalog.md) only when customizing corpus profiles.
-
-### 3. Run Bounded Differential Matrix
-Execute the target command safely (`shell=False`, per-case timeout) against file or value inputs:
-
+### 2. Run Bounded Differential Matrix
 ```bash
 python skills/boundary-breaker/scripts/boundary_harness.py run-matrix \
-  --corpus <corpus_dir> \
+  --corpus <audit_dir>/corpus \
   --mode <file|value> \
   --timeout 5 \
   --repo <repo_name> \
   --target-file <rel_path> \
-  [--known <known-findings.json>] \
-  --out <results.json> \
-  --emit-findings <leads-boundary.json> \
+  --known <audit_dir>/known-findings.json \
+  --out <audit_dir>/boundary-results.json \
+  --emit-findings <audit_dir>/leads-boundary.json \
   -- <target_cmd_with_{file}_or_{value}>
 ```
+**STOP:** If exit != `0`, stop and report exact stderr.
 
-The harness flags hangs (`TimeoutExpired`), crashes (negative exit or traceback/panic markers), and silent differential mismatches against clean baseline cases. Emitted `repro_command` values use relative placeholders to avoid leaking local absolute temp paths.
-
-### 4. Triage & Schema Gate
-1. Load [references/triage-criteria.md](references/triage-criteria.md) to separate real bugs (unhandled tracebacks, hangs, silent BOM/path corruption) from clean expected rejections.
-2. Validate emitted findings (must exit `0`):
-
+### 3. Validate Findings & Triage
 ```bash
-python shared/validate_finding.py <leads-boundary.json>
+python shared/validate_finding.py <audit_dir>/leads-boundary.json
 ```
+Load [references/triage-criteria.md](references/triage-criteria.md) to drop clean expected rejections and keep genuine crashes, hangs, or silent differentials.
 
 ## Hard Anti-Hallucination Gate
 
-- Never mark a boundary anomaly `status: "verified"` unless the exact command, case ID, and observed exit code / diff / traceback were reproduced via `boundary_harness.py`.
-- Keep unconfirmed or untriaged anomalies at `status: "lead"`, and discard clean expected rejections (non-zero exit with a clear user-facing error and no traceback).
-- Keep `scrubbed: false` until local paths and secrets are sanitized.
-
-## References
-
-- [references/edge-case-catalog.md](references/edge-case-catalog.md) — encoding, path normalization, and structural/numeric boundary cases
-- [references/triage-criteria.md](references/triage-criteria.md) — Crash / Hang / Silent Differential vs Expected Clean Error matrix
+- Never mark an anomaly `status: "verified"` without executing `boundary_harness.py` and observing the exact exit code, diff, or traceback.
+- Keep emitted findings at `status: "lead"` and `scrubbed: false` until verified and scrubbed.

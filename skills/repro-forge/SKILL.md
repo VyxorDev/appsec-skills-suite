@@ -1,66 +1,43 @@
 ---
 name: repro-forge
-description: Minimize failing reproducers via delta-debugging, scrub local paths, tokens, private keys, private IPs, high-entropy secrets, and emails from crash logs or findings JSON, and draft concise GitHub Issues or private Security Advisories. Use when preparing verified bug reports or sanitized finding handoffs. Do NOT use for broad codebase scanning, patch-variant diffing, or exploit chaining.
+description: Minimize failing reproducers, scrub local paths, tokens, private keys, private IPs, high-entropy secrets, and emails from crash logs or findings JSON, and draft concise GitHub Issues or private Security Advisories. Use when preparing sanitized bug reports. Do NOT use for broad codebase scanning, patch-variant diffing, or exploit chaining.
 license: MIT
 compatibility: "Requires Python 3.11+ (zero external dependencies)"
 metadata:
   author: "VyxorDev"
-  version: "1.0.0"
+  version: "2.0.0"
 ---
 
 # repro-forge
 
-Turns verified failures and upstream finding records into minimal, sanitized, maintainer-ready bug reports or private security advisories.
+Produces minimal, verified, privacy-scrubbed reports and schema-valid JSON handoffs.
 
-## Workflow
+## Small-Model Execution Steps
 
-### 1. Intake
-Accept one of:
-- A raw crash log or failing CLI command
-- An upstream findings JSON file (`leads-variants.json`, `leads-boundary.json`, or `chains.json`)
+### 1. Minimize & Verify Reproducer
+Shrink the failing input to the smallest deterministic case that reproduces the issue. If a required runtime or tool is missing, **STOP** and report the blocker.
 
-### 2. Delta-Minimization Loop
-Iteratively shrink the failing input file, CLI flags, or snippet to the smallest deterministic case that still triggers the bug:
-- Remove one chunk/flag at a time and re-run to confirm the failure persists.
-- Record what was stripped so the final reproducer is clearly minimal.
-
-### 3. Hard Verification Gate
-Run the minimized reproducer and capture the real exit code and output.
-- If required build tools, runtimes, or OS dependencies are missing, **STOP** and report the exact blocker instead of guessing.
-- Never upgrade a record to `status: "verified"` without executing the minimized reproducer.
-
-### 4. Mandatory Privacy Scrub Gate
-Scrub both the finding JSON and the drafted report before sharing, then verify zero leaks remain:
-
+### 2. Scrub & Run Mandatory Leak Check
 ```bash
-python skills/repro-forge/scripts/scrub.py --json <findings.json> --output <scrubbed-findings.json>
-python skills/repro-forge/scripts/scrub.py <draft-report.md> --output <scrubbed-report.md>
-python skills/repro-forge/scripts/scrub.py --check --json <scrubbed-findings.json>
-python skills/repro-forge/scripts/scrub.py --check <scrubbed-report.md>
+python skills/repro-forge/scripts/scrub.py --json <audit_dir>/findings-triaged.json --output <audit_dir>/findings-scrubbed.json
+python skills/repro-forge/scripts/scrub.py --check --json <audit_dir>/findings-scrubbed.json
 ```
+**STOP:** If `--check` exits != `0`, stop and inspect reported leak categories before proceeding.
 
-Both `--check` commands must exit `0`. The scrubber covers user paths, URI paths, GitHub/AWS/JWT/Bearer/API tokens, PEM private keys, RFC1918 private IPs, high-entropy secret assignments, and emails.
-
-### 5. Schema Gate & Progressive Disclosure Output
-Validate the scrubbed findings JSON (must exit `0`):
-
+### 3. Schema & Stage Gate
 ```bash
-python shared/validate_finding.py <scrubbed-findings.json>
+python shared/validate_finding.py <audit_dir>/findings-scrubbed.json
+python shared/check_gates.py --stage scrub --dir <audit_dir>
 ```
+**STOP:** Both commands must exit `0` before exporting SARIF or drafting a report.
 
-Load **only** the template matching the deliverable:
-- Public non-security bugs: [references/github-issue-template.md](references/github-issue-template.md)
-- Security vulnerabilities: [references/security-advisory-template.md](references/security-advisory-template.md)
+### 4. Draft Final Deliverable (Load Only One Template)
+- Public non-security bug: [references/github-issue-template.md](references/github-issue-template.md)
+- Security vulnerability: [references/security-advisory-template.md](references/security-advisory-template.md)
 
-Do not load both templates unless both deliverables are explicitly requested.
+Scrub the drafted markdown too: `python skills/repro-forge/scripts/scrub.py --check <report.md>`.
 
-## Hard Anti-Hallucination & Privacy Gate
+## Hard Privacy & Anti-Hallucination Gate
 
-- Never paste raw logs containing local home directories, tokens, keys, private IPs, or private emails into a report.
-- Never set `"scrubbed": true` manually — let `scrub.py --json` flip it only after passing its internal leak check and confirming `scrub.py --check` exits `0`.
-- Never fabricate stack traces, exit codes, affected versions, or benchmark numbers.
-
-## References
-
-- [references/github-issue-template.md](references/github-issue-template.md) — zero-slop public bug report template
-- [references/security-advisory-template.md](references/security-advisory-template.md) — private vulnerability disclosure template
+- Never set `"scrubbed": true` manually — let `scrub.py --json` set it after verification.
+- Never paste raw logs with local paths, tokens, keys, private IPs, or emails into a report.
