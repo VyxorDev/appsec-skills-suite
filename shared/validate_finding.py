@@ -134,6 +134,10 @@ def load_json(path: Path) -> Any:
 
 def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
+    if len(args) == 1 and args[0] in ("-h", "--help"):
+        print("Usage: python validate_finding.py <path-to-json>")
+        print("Validate a finding object or array against finding-schema.json.")
+        return 0
     if len(args) != 1:
         print("Usage: python shared/validate_finding.py <path-to-json>", file=sys.stderr)
         return 1

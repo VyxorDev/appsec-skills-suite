@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "finding-schema.json",
+  "title": "Finding Record",
+  "description": "Unified finding/lead contract shared by skills and scanners in appsec-skills-suite (v0.2.0 additive).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "skill_source",
+    "category",
+    "severity",
+    "confidence",
+    "status",
+    "target",
+    "evidence",
+    "chain_links",
+    "scrubbed"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "description": "Semantic version of the finding schema (e.g. 0.1.0).",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "id": {
+      "type": "string",
+      "description": "Unique finding or lead identifier.",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string",
+      "description": "Short, descriptive summary of the finding.",
+      "minLength": 1
+    },
+    "skill_source": {
+      "type": "string",
+      "description": "Skill that produced this record.",
+      "enum": [
+        "audit-worktree",
+        "patch-variant-hunter",
+        "boundary-breaker",
+        "chain-weaver",
+        "repro-forge",
+        "scan-rules",
+        "surface-probe"
+      ]
+    },
+    "category": {
+      "type": "string",
+      "description": "Finding classification (e.g. variant-bug, parser-edge-case, exploit-chain, repro).",
+      "minLength": 1
+    },
+    "severity": {
+      "type": "string",
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ]
+    },
+    "confidence": {
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "lead",
+        "verified",
+        "false_positive"
+      ]
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo",
+        "commit",
+        "file",
+        "line_start",
+        "line_end",
+        "symbol"
+      ],
+      "properties": {
+        "repo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commit": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "line_start": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "line_end": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "symbol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "summary",
+        "repro_command",
+        "observed_output",
+        "patch_reference"
+      ],
+      "properties": {
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "repro_command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "observed_output": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "patch_reference": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "chain_links": {
+      "type": "array",
+      "description": "IDs of related findings linked to this record.",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "scrubbed": {
+      "type": "boolean",
+      "description": "True only after local paths and secrets have been sanitized."
+    }
+  }
+}

@@ -100,6 +100,8 @@ def _check_relative_refs(body: str, skill_dir: Path, repo_root: Path) -> list[st
         if "<" in rel or "*" in rel or rel in checked:
             continue
         checked.add(rel)
+        if skill_dir.name == "full-hunt" and rel.startswith("skills/") and not (repo_root / "skills").is_dir():
+            continue
         if not (repo_root / rel).exists():
             errors.append(f"missing referenced repo-relative path: {rel}")
 

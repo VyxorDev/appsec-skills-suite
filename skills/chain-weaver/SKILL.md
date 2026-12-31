@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Requires Python 3.11+ (zero external dependencies)"
 metadata:
   author: "VyxorDev"
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # chain-weaver
@@ -16,7 +16,7 @@ Connects findings and functional gadgets into cycle-safe multi-step impact chain
 
 ### 1. Discover Chains With Strict Tag Validation
 ```bash
-python skills/chain-weaver/scripts/chain_graph.py \
+python scripts/chain_graph.py \
   --input <audit_dir>/primitives.json \
   --output <audit_dir>/chains.json \
   --emit-findings <audit_dir>/chain-findings.json \
@@ -31,7 +31,7 @@ Load [references/skeptic-checklist.md](references/skeptic-checklist.md). Try to 
 
 ### 3. Validate Schema Output
 ```bash
-python shared/validate_finding.py <audit_dir>/chain-findings.json
+python scripts/_shared/validate_finding.py <audit_dir>/chain-findings.json
 ```
 **STOP:** If exit != `0`, fix the reported field error before continuing.
 

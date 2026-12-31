@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Requires Python 3.11+ (zero external dependencies)"
 metadata:
   author: "VyxorDev"
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # boundary-breaker
@@ -16,13 +16,13 @@ Tests parsers, CLI tools, and path handlers against a reproducible boundary corp
 
 ### 1. Generate Deterministic Corpus
 ```bash
-python skills/boundary-breaker/scripts/boundary_harness.py generate-corpus --profile <text|path|binary|all> --out <audit_dir>/corpus
+python scripts/boundary_harness.py generate-corpus --profile <text|path|binary|all> --out <audit_dir>/corpus
 ```
 **STOP:** If exit != `0`, stop and report exact stderr. Load [references/edge-case-catalog.md](references/edge-case-catalog.md) only if customizing profiles.
 
 ### 2. Run Bounded Differential Matrix
 ```bash
-python skills/boundary-breaker/scripts/boundary_harness.py run-matrix \
+python scripts/boundary_harness.py run-matrix \
   --corpus <audit_dir>/corpus \
   --mode <file|value> \
   --timeout 5 \
@@ -37,7 +37,7 @@ python skills/boundary-breaker/scripts/boundary_harness.py run-matrix \
 
 ### 3. Validate Findings & Triage
 ```bash
-python shared/validate_finding.py <audit_dir>/leads-boundary.json
+python scripts/_shared/validate_finding.py <audit_dir>/leads-boundary.json
 ```
 Load [references/triage-criteria.md](references/triage-criteria.md) to drop clean expected rejections and keep genuine crashes, hangs, or silent differentials.
 

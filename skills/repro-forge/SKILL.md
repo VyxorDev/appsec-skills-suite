@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Requires Python 3.11+ (zero external dependencies)"
 metadata:
   author: "VyxorDev"
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # repro-forge
@@ -19,15 +19,15 @@ Shrink the failing input to the smallest deterministic case that reproduces the 
 
 ### 2. Scrub & Run Mandatory Leak Check
 ```bash
-python skills/repro-forge/scripts/scrub.py --json <audit_dir>/findings-triaged.json --output <audit_dir>/findings-scrubbed.json
-python skills/repro-forge/scripts/scrub.py --check --json <audit_dir>/findings-scrubbed.json
+python scripts/scrub.py --json <audit_dir>/findings-triaged.json --output <audit_dir>/findings-scrubbed.json
+python scripts/scrub.py --check --json <audit_dir>/findings-scrubbed.json
 ```
 **STOP:** If `--check` exits != `0`, stop and inspect reported leak categories before proceeding.
 
 ### 3. Schema & Stage Gate
 ```bash
-python shared/validate_finding.py <audit_dir>/findings-scrubbed.json
-python shared/check_gates.py --stage scrub --dir <audit_dir>
+python scripts/_shared/validate_finding.py <audit_dir>/findings-scrubbed.json
+python scripts/_shared/check_gates.py --stage scrub --dir <audit_dir>
 ```
 **STOP:** Both commands must exit `0` before exporting SARIF or drafting a report.
 
@@ -35,7 +35,7 @@ python shared/check_gates.py --stage scrub --dir <audit_dir>
 - Public non-security bug: [references/github-issue-template.md](references/github-issue-template.md)
 - Security vulnerability: [references/security-advisory-template.md](references/security-advisory-template.md)
 
-Scrub the drafted markdown too: `python skills/repro-forge/scripts/scrub.py --check <report.md>`.
+Scrub the drafted markdown too: `python scripts/scrub.py --check <report.md>`.
 
 ## Hard Privacy & Anti-Hallucination Gate
 

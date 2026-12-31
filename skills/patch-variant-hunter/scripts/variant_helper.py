@@ -13,7 +13,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-_SHARED_DIR = Path(__file__).resolve().parents[3] / "shared"
+_VENDORED_SHARED = Path(__file__).resolve().parent / "_shared"
+_ROOT_SHARED = Path(__file__).resolve().parents[3] / "shared"
+_SHARED_DIR = _VENDORED_SHARED if _VENDORED_SHARED.is_dir() else _ROOT_SHARED
 if _SHARED_DIR.is_dir() and str(_SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(_SHARED_DIR))
 try:
