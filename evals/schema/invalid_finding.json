@@ -1,0 +1,18 @@
+{
+  "schema_version": "0.1.0",
+  "title": "Fixture missing required fields and using invalid enum values",
+  "skill_source": "unknown-skill",
+  "category": "parser-edge-case",
+  "severity": "extreme",
+  "confidence": "medium",
+  "status": "lead",
+  "target": {
+    "repo": "example/parser-lib",
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "file": "src/frame_parser.py",
+    "line_start": 10,
+    "line_end": 12,
+    "symbol": "decode"
+  },
+  "chain_links": []
+}

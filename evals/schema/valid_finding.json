@@ -1,0 +1,28 @@
+{
+  "schema_version": "0.1.0",
+  "id": "F-0001",
+  "title": "Unbounded length prefix allocation in frame parser",
+  "skill_source": "boundary-breaker",
+  "category": "parser-edge-case",
+  "severity": "high",
+  "confidence": "medium",
+  "status": "lead",
+  "target": {
+    "repo": "example/parser-lib",
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "file": "src/frame_parser.py",
+    "line_start": 42,
+    "line_end": 58,
+    "symbol": "parse_frame"
+  },
+  "evidence": {
+    "summary": "Header length field is passed directly to buffer allocation without checking max frame size.",
+    "repro_command": "python -m tests.repro_oversized_frame",
+    "observed_output": "MemoryError when 4-byte length prefix is set to 0x7fffffff.",
+    "patch_reference": null
+  },
+  "chain_links": [
+    "F-0002"
+  ],
+  "scrubbed": true
+}
