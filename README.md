@@ -1,5 +1,7 @@
 # appsec-skills-suite
 
+[![CI](https://github.com/VyxorDev/appsec-skills-suite/actions/workflows/ci.yml/badge.svg)](https://github.com/VyxorDev/appsec-skills-suite/actions/workflows/ci.yml)
+
 Zero-dependency, cross-agent coding-agent skills suite for defensive AppSec auditing, incomplete-fix variant hunting, parser boundary QA, exploit-chain verification, and sanitized reporting.
 
 Every skill conforms to the AAIF Agent Skills Open Standard (`agentskills.io`) and exchanges records through one shared contract: [`shared/finding-schema.json`](shared/finding-schema.json) (JSON Schema Draft 2020-12), exportable to **OASIS SARIF 2.1.0**.
