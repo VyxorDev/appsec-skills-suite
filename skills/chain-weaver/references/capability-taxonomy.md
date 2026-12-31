@@ -2,6 +2,15 @@
 
 Use these exact tags in `requires` and `provides` so `scripts/chain_graph.py` can match primitive edges deterministically.
 
+## Node Types (`node_type`)
+
+| Value | Meaning | Default |
+| --- | --- | --- |
+| `vulnerability` | Security defect or weak control in the target | Yes |
+| `gadget` | Intended program feature repurposed as a chain bridge (e.g. webhook tester, proxy route, export helper) | No |
+
+Mark intended helpers explicitly as `"node_type": "gadget"` so reviewers can tell real bugs apart from normal features that merely enable escalation.
+
 ## Capability Tags
 
 | Tag | Meaning | Typical Severity |
@@ -30,6 +39,12 @@ Use these exact tags in `requires` and `provides` so `scripts/chain_graph.py` ca
 `chain_graph.py` treats these as terminal impact targets when selecting chains:
 `auth_bypass`, `account_takeover`, `admin_access`, `privilege_escalation`, `data_exfiltration`, `rce`.
 
+## Cumulative Preconditions & `entry_assumptions`
+
+- A transition `A -> B` requires **at least one** tag in `A.provides` to match `B.requires` (causal step-to-step link).
+- Additional tags in `B.requires` are checked against the **cumulative** capabilities provided by all earlier nodes in the chain.
+- Any remaining unsatisfied tags are recorded in `entry_assumptions` in default mode, or cause the transition to be rejected when `--strict-and` is enabled.
+
 ## Trust-Boundary Levels
 
 Use these standardized values for `boundary_from` and `boundary_to` (ordered low to high privilege):
@@ -52,4 +67,3 @@ Use these standardized values for `boundary_from` and `boundary_to` (ordered low
 - Match exact spelling (`snake_case`); near-synonyms will not link.
 - Keep `requires` minimal: list only prerequisites needed to execute the step.
 - Do not add a terminal tag to `provides` unless that step truly yields the capability.
-- If a domain needs a new tag, keep it concise (`verb_object` or `noun_qualifier`) and document it here before reusing it across findings.

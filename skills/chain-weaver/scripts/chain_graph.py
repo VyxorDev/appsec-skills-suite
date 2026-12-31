@@ -12,6 +12,7 @@ from typing import Any
 
 SEVERITY_ORDER = ["info", "low", "medium", "high", "critical"]
 SEVERITY_RANK = {name: idx for idx, name in enumerate(SEVERITY_ORDER)}
+ALLOWED_NODE_TYPES = ("vulnerability", "gadget")
 
 TERMINAL_CAPABILITY_FLOOR: dict[str, int] = {
     "auth_bypass": SEVERITY_RANK["high"],
@@ -59,6 +60,7 @@ def _validate_primitives(data: Any) -> list[dict[str, Any]]:
         requires = item.get("requires")
         provides = item.get("provides")
         base_severity = item.get("base_severity")
+        node_type = item.get("node_type", "vulnerability")
         target = item.get("target")
         evidence = item.get("evidence")
 
@@ -68,6 +70,10 @@ def _validate_primitives(data: Any) -> list[dict[str, Any]]:
             raise ValueError(f"Duplicate primitive id: {pid!r}")
         seen_ids.add(pid)
 
+        if node_type not in ALLOWED_NODE_TYPES:
+            raise ValueError(
+                f"Primitive {pid}: invalid 'node_type' {node_type!r}; expected one of {ALLOWED_NODE_TYPES}."
+            )
         if not isinstance(title, str) or not title.strip():
             raise ValueError(f"Primitive {pid}: 'title' must be a non-empty string.")
         if not isinstance(requires, list) or not all(isinstance(x, str) and x for x in requires):
@@ -103,6 +109,7 @@ def _validate_primitives(data: Any) -> list[dict[str, Any]]:
             {
                 "id": pid,
                 "title": title,
+                "node_type": node_type,
                 "requires": list(requires),
                 "provides": list(provides),
                 "base_severity": base_severity,
@@ -152,6 +159,7 @@ def _is_boundary_escalation(progression: list[str]) -> bool:
 def _evaluate_chain(
     path: list[str],
     edges: list[dict[str, Any]],
+    entry_assumptions: list[str],
     by_id: dict[str, dict[str, Any]],
 ) -> dict[str, Any] | None:
     nodes = [by_id[nid] for nid in path]
@@ -172,7 +180,9 @@ def _evaluate_chain(
 
     return {
         "steps": list(path),
+        "node_types": {nid: by_id[nid]["node_type"] for nid in path},
         "edges": edges,
+        "entry_assumptions": sorted(set(entry_assumptions)),
         "terminal_capabilities": final_caps,
         "boundary_progression": progression,
         "boundary_escalated": boundary_escalated,
@@ -188,7 +198,11 @@ def _is_contiguous_subseq(short: list[str], long: list[str]) -> bool:
     return any(long[i : i + span] == short for i in range(len(long) - span + 1))
 
 
-def discover_chains(primitives: list[dict[str, Any]], max_depth: int = 4) -> list[dict[str, Any]]:
+def discover_chains(
+    primitives: list[dict[str, Any]],
+    max_depth: int = 4,
+    strict_and: bool = False,
+) -> list[dict[str, Any]]:
     if max_depth < 2:
         raise ValueError("--max-depth must be at least 2.")
 
@@ -196,9 +210,15 @@ def discover_chains(primitives: list[dict[str, Any]], max_depth: int = 4) -> lis
     adjacency = _build_adjacency(primitives)
     candidates: list[dict[str, Any]] = []
 
-    def dfs(path: list[str], edges: list[dict[str, Any]], visited: set[str]) -> None:
+    def dfs(
+        path: list[str],
+        edges: list[dict[str, Any]],
+        visited: set[str],
+        accumulated: set[str],
+        assumptions: list[str],
+    ) -> None:
         if len(path) >= 2:
-            evaluated = _evaluate_chain(path, list(edges), by_id)
+            evaluated = _evaluate_chain(path, list(edges), assumptions, by_id)
             if evaluated is not None:
                 candidates.append(evaluated)
         if len(path) >= max_depth:
@@ -208,20 +228,26 @@ def discover_chains(primitives: list[dict[str, Any]], max_depth: int = 4) -> lis
         for nxt, matched_caps in adjacency.get(current, []):
             if nxt in visited:
                 continue
+            dst = by_id[nxt]
+            missing = sorted(req for req in dst["requires"] if req not in accumulated)
+            if strict_and and missing:
+                continue
+
             visited.add(nxt)
             path.append(nxt)
             edges.append({"from": current, "to": nxt, "via": matched_caps})
-            dfs(path, edges, visited)
+            new_assumptions = assumptions + missing
+            dfs(path, edges, visited, accumulated | set(dst["provides"]), new_assumptions)
             edges.pop()
             path.pop()
             visited.remove(nxt)
 
     for start in sorted(by_id):
-        dfs([start], [], {start})
+        start_node = by_id[start]
+        dfs([start], [], {start}, set(start_node["provides"]), [])
 
-    # Deduplicate chains that are strict contiguous subsequences of a longer kept chain.
     kept: list[dict[str, Any]] = []
-    for cand in sorted(candidates, key=lambda c: (-len(c["steps"]), c["steps"])):
+    for cand in sorted(candidates, key=lambda c: (-len(c["steps"]), len(c["entry_assumptions"]), c["steps"])):
         if any(_is_contiguous_subseq(cand["steps"], other["steps"]) for other in kept):
             continue
         kept.append(cand)
@@ -230,6 +256,7 @@ def discover_chains(primitives: list[dict[str, Any]], max_depth: int = 4) -> lis
         key=lambda c: (
             -SEVERITY_RANK[c["escalated_severity"]],
             -len(c["steps"]),
+            len(c["entry_assumptions"]),
             c["steps"],
         )
     )
@@ -262,10 +289,17 @@ def build_findings(
             if chain["boundary_progression"]
             else "unspecified"
         )
+        assumption_desc = (
+            f" Entry assumptions: {', '.join(chain['entry_assumptions'])}."
+            if chain["entry_assumptions"]
+            else " Entry assumptions: none."
+        )
+        gadget_ids = [sid for sid in steps if chain["node_types"].get(sid) == "gadget"]
+        gadget_desc = f" Gadgets: {', '.join(gadget_ids)}." if gadget_ids else ""
         summary = (
             f"Candidate {len(steps)}-step chain ({' -> '.join(steps)}). "
             f"Edges: {edge_desc}. "
-            f"Trust boundary: {boundary_desc}. "
+            f"Trust boundary: {boundary_desc}.{gadget_desc}{assumption_desc} "
             "Requires skeptic disproof and per-hop code/runtime proof before upgrading from lead."
         )
 
@@ -314,7 +348,8 @@ def render_mermaid(chains: list[dict[str, Any]], by_id: dict[str, dict[str, Any]
             if step_id not in declared:
                 node = by_id[step_id]
                 safe_id = _mermaid_id(step_id)
-                label = _mermaid_label(f"{step_id}: {node['title']} ({node['base_severity']})")
+                tag = "gadget" if node["node_type"] == "gadget" else node["base_severity"]
+                label = _mermaid_label(f"{step_id}: {node['title']} ({tag})")
                 lines.append(f'    {safe_id}["{label}"]')
                 declared.add(step_id)
         for edge in chain["edges"]:
@@ -346,6 +381,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Maximum chain length in hops/nodes (default: 4).",
     )
     parser.add_argument(
+        "--strict-and",
+        action="store_true",
+        help="Reject transitions with unsatisfied extra requires tags.",
+    )
+    parser.add_argument(
         "--mermaid",
         action="store_true",
         help="Print a Mermaid flowchart LR of discovered chains to stdout.",
@@ -368,7 +408,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         raw_data = json.loads(input_path.read_text(encoding="utf-8"))
         primitives = _validate_primitives(raw_data)
-        chains = discover_chains(primitives, max_depth=args.max_depth)
+        chains = discover_chains(
+            primitives,
+            max_depth=args.max_depth,
+            strict_and=bool(args.strict_and),
+        )
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -378,6 +422,7 @@ def main(argv: list[str] | None = None) -> int:
         "schema_version": "0.1.0",
         "input_primitives": len(primitives),
         "max_depth": args.max_depth,
+        "strict_and": bool(args.strict_and),
         "chain_count": len(chains),
         "chains": chains,
     }

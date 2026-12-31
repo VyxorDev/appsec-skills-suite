@@ -14,9 +14,9 @@ from typing import Any, Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL_DIR = REPO_ROOT / "skills" / "patch-variant-hunter"
-SKILL_MD = SKILL_DIR / "SKILL.md"
 HELPER = SKILL_DIR / "scripts" / "variant_helper.py"
 VALIDATOR = REPO_ROOT / "shared" / "validate_finding.py"
+SKILL_VALIDATOR = REPO_ROOT / "shared" / "validate_skill.py"
 TMP_DIR = Path(__file__).resolve().parent / ".tmp"
 
 
@@ -49,29 +49,6 @@ def _write(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
-def _check_frontmatter(skill_md: Path) -> int:
-    lines = skill_md.read_text(encoding="utf-8").splitlines()
-    assert len(lines) < 200, f"SKILL.md has {len(lines)} lines (must be < 200)"
-    assert lines and lines[0].strip() == "---", "Missing opening frontmatter delimiter"
-    try:
-        end_idx = lines.index("---", 1)
-    except ValueError as exc:
-        raise AssertionError("Missing closing frontmatter delimiter") from exc
-
-    fm_keys: dict[str, str] = {}
-    for line in lines[1:end_idx]:
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        assert ":" in stripped, f"Malformed frontmatter line: {line!r}"
-        key, val = stripped.split(":", 1)
-        fm_keys[key.strip()] = val.strip()
-
-    assert fm_keys.get("name") == "patch-variant-hunter", f"Unexpected name: {fm_keys.get('name')!r}"
-    assert fm_keys.get("description"), "Frontmatter description must be non-empty"
-    return len(lines)
-
-
 def _build_synthetic_repo(target: Path) -> str:
     target.mkdir(parents=True, exist_ok=True)
 
@@ -86,6 +63,36 @@ def _build_synthetic_repo(target: Path) -> str:
     _write(
         target / "src" / "export_xml.py",
         "def export_xml(user_path):\n    return load_report_file(user_path)\n",
+    )
+    # Decoy file: mentions load_report_file ONLY in comment, docstring, and string literal
+    _write(
+        target / "src" / "decoy_notes.py",
+        (
+            '"""Previously called load_report_file(user_path) before migration."""\n'
+            "# TODO: ensure load_report_file is deprecated\n"
+            'HELP_TEXT = "Callers should migrate off load_report_file()"\n'
+            "def show_help():\n"
+            "    return HELP_TEXT\n"
+        ),
+    )
+    # Guarded via decorator in AST mode
+    _write(
+        target / "src" / "export_decorated.py",
+        (
+            "@validate_safe_path\n"
+            "def export_decorated(user_path):\n"
+            "    return load_report_file(user_path)\n"
+        ),
+    )
+    # Post-sink guard must NOT suppress the earlier sink call in AST mode
+    _write(
+        target / "src" / "export_post_guard.py",
+        (
+            "def export_post_guard(user_path):\n"
+            "    data = load_report_file(user_path)\n"
+            "    validate_safe_path(user_path)\n"
+            "    return data\n"
+        ),
     )
     _write(
         target / "tests" / "test_export.py",
@@ -124,6 +131,7 @@ def main() -> int:
     sample_app = TMP_DIR / "sample_app"
     patch_out = TMP_DIR / "patch-context.json"
     candidates_out = TMP_DIR / "candidates.json"
+    ast_out = TMP_DIR / "candidates-ast.json"
     findings_out = TMP_DIR / "leads-variants.json"
     known_path = TMP_DIR / "known-findings.json"
     filtered_out = TMP_DIR / "candidates-filtered.json"
@@ -158,7 +166,7 @@ def main() -> int:
         assert any("validate_safe_path" in line for line in added), f"Missing guard in added lines: {added}"
         results.append(("PASS", "extract-patch captured Commit 2 hash, src/export_csv.py, and validate_safe_path"))
 
-        # 2. scan-siblings finds export_json.py and export_xml.py, skips export_csv.py and tests/
+        # 2. regex scan-siblings still works (flags decoy comments/strings too, proving why AST mode matters)
         scan = _run(
             [
                 sys.executable,
@@ -174,20 +182,46 @@ def main() -> int:
                 fix_commit,
                 "--out",
                 str(candidates_out),
-                "--emit-findings",
-                str(findings_out),
             ]
         )
         assert scan.returncode == 0, f"scan-siblings failed: {scan.stdout}{scan.stderr}"
         scan_data = json.loads(candidates_out.read_text(encoding="utf-8"))
-        flagged_files = sorted(c["file"] for c in scan_data["candidates"])
-        assert flagged_files == ["src/export_json.py", "src/export_xml.py"], (
-            f"Unexpected flagged files: {flagged_files}"
-        )
-        results.append(("PASS", "scan-siblings flagged export_json.py + export_xml.py and excluded patched/test files"))
+        flagged_regex = sorted({c["file"] for c in scan_data["candidates"]})
+        assert "src/export_json.py" in flagged_regex and "src/export_xml.py" in flagged_regex
+        assert "src/export_csv.py" not in flagged_regex and "tests/test_export.py" not in flagged_regex
+        results.append(("PASS", "regex scan-siblings flagged unpatched siblings and excluded patched/test files"))
 
-        # 3. known-findings.json suppresses export_xml.py
-        xml_fp = next(c["fingerprint"] for c in scan_data["candidates"] if c["file"] == "src/export_xml.py")
+        # 3. --ast-python ignores decoy comments/docstrings/strings and respects call/decorator guards
+        ast_scan = _run(
+            [
+                sys.executable,
+                str(HELPER),
+                "scan-siblings",
+                "--repo",
+                str(sample_app),
+                "--pattern",
+                "load_report_file",
+                "--exclude-guard",
+                "validate_safe_path",
+                "--ast-python",
+                "--patch-commit",
+                fix_commit,
+                "--out",
+                str(ast_out),
+                "--emit-findings",
+                str(findings_out),
+            ]
+        )
+        assert ast_scan.returncode == 0, f"AST scan failed: {ast_scan.stdout}{ast_scan.stderr}"
+        ast_data = json.loads(ast_out.read_text(encoding="utf-8"))
+        flagged_ast = sorted(c["file"] for c in ast_data["candidates"])
+        assert flagged_ast == ["src/export_json.py", "src/export_post_guard.py", "src/export_xml.py"], (
+            f"Expected exact AST matches incl. post-sink guard and excl. decoy/decorator, got {flagged_ast}"
+        )
+        results.append(("PASS", "--ast-python caught unpatched + post-sink-guard siblings and ignored decoy/decorator"))
+
+        # 4. known-findings.json suppresses export_xml.py
+        xml_fp = next(c["fingerprint"] for c in ast_data["candidates"] if c["file"] == "src/export_xml.py")
         known_path.write_text(
             json.dumps({"schema_version": "0.1.0", "known_ids": [], "fingerprints": [xml_fp]}, indent=2) + "\n",
             encoding="utf-8",
@@ -203,6 +237,7 @@ def main() -> int:
                 "load_report_file",
                 "--exclude-guard",
                 "validate_safe_path",
+                "--ast-python",
                 "--known",
                 str(known_path),
                 "--patch-commit",
@@ -213,16 +248,18 @@ def main() -> int:
         )
         assert scan_known.returncode == 0, f"filtered scan failed: {scan_known.stdout}{scan_known.stderr}"
         filtered_data = json.loads(filtered_out.read_text(encoding="utf-8"))
-        filtered_files = [c["file"] for c in filtered_data["candidates"]]
-        assert filtered_files == ["src/export_json.py"], f"Expected only export_json.py, got {filtered_files}"
+        filtered_files = sorted(c["file"] for c in filtered_data["candidates"])
+        assert filtered_files == ["src/export_json.py", "src/export_post_guard.py"], (
+            f"Expected export_json.py + export_post_guard.py, got {filtered_files}"
+        )
         assert filtered_data["suppressed_count"] == 1
-        results.append(("PASS", "known-findings.json suppressed export_xml.py leaving only export_json.py"))
+        results.append(("PASS", "known-findings.json suppressed export_xml.py leaving only export_json.py + export_post_guard.py"))
 
-        # 4. Emitted findings pass schema validator and match required fields
+        # 5. Emitted findings pass schema validator and match required fields
         val = _run([sys.executable, str(VALIDATOR), str(findings_out)])
         assert val.returncode == 0, f"validate_finding.py failed: {val.stdout}{val.stderr}"
         findings = json.loads(findings_out.read_text(encoding="utf-8"))
-        assert len(findings) == 2
+        assert len(findings) == 3
         for rec in findings:
             assert rec["skill_source"] == "patch-variant-hunter"
             assert rec["category"] == "variant-bug"
@@ -231,9 +268,10 @@ def main() -> int:
             assert rec["evidence"]["patch_reference"] == fix_commit
         results.append(("PASS", "Emitted findings pass validate_finding.py (exit 0) with exact metadata"))
 
-        # 5. SKILL.md frontmatter and line limit
-        line_count = _check_frontmatter(SKILL_MD)
-        results.append(("PASS", f"SKILL.md valid frontmatter (name, description) and {line_count} lines (< 200)"))
+        # 6. AAIF SKILL.md validation
+        sv = _run([sys.executable, str(SKILL_VALIDATOR), str(SKILL_DIR)])
+        assert sv.returncode == 0, f"validate_skill failed: {sv.stdout}{sv.stderr}"
+        results.append(("PASS", "SKILL.md passed AAIF validation"))
 
         for status, msg in results:
             print(f"{status}: {msg}")

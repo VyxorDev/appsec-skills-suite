@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Root runner executing all AAIF checks, schema/SARIF evals, skill evals, and E2E pipeline eval."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent
+
+SUITES: tuple[tuple[str, list[str]], ...] = (
+    ("aaif-skill-linter", [sys.executable, "shared/validate_skill.py", "skills"]),
+    ("schema-and-sarif", [sys.executable, "evals/schema/run_schema_evals.py"]),
+    ("audit-worktree", [sys.executable, "evals/audit-worktree/run_evals.py"]),
+    ("patch-variant-hunter", [sys.executable, "evals/patch-variant-hunter/run_evals.py"]),
+    ("boundary-breaker", [sys.executable, "evals/boundary-breaker/run_evals.py"]),
+    ("chain-weaver", [sys.executable, "evals/chain-weaver/run_evals.py"]),
+    ("repro-forge", [sys.executable, "evals/repro-forge/run_evals.py"]),
+    ("e2e-pipeline", [sys.executable, "evals/e2e/run_pipeline_eval.py"]),
+)
+
+
+def main() -> int:
+    rows: list[tuple[str, str, float]] = []
+    failed = 0
+
+    for name, cmd in SUITES:
+        print(f"=== [{name}] ===")
+        start = time.monotonic()
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, text=True, capture_output=True, check=False)
+        elapsed = time.monotonic() - start
+        if proc.stdout:
+            print(proc.stdout.rstrip())
+        if proc.stderr:
+            print(proc.stderr.rstrip(), file=sys.stderr)
+        status = "PASS" if proc.returncode == 0 else "FAIL"
+        if proc.returncode != 0:
+            failed += 1
+        rows.append((name, status, elapsed))
+
+    print("\n=== SUMMARY ===")
+    print(f"{'Suite':<24} {'Status':<8} {'Duration':>8}")
+    print("-" * 42)
+    total_time = 0.0
+    for name, status, elapsed in rows:
+        total_time += elapsed
+        print(f"{name:<24} {status:<8} {elapsed:>7.2f}s")
+    print("-" * 42)
+    print(f"{'TOTAL':<24} {len(rows) - failed}/{len(rows):<6} {total_time:>7.2f}s")
+
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

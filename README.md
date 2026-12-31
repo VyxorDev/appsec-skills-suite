@@ -1,75 +1,70 @@
 # appsec-skills-suite
 
-Modular, cross-agent coding-agent skills suite for code auditing, AppSec review, and bug/vulnerability hunting.
+Zero-dependency, cross-agent coding-agent skills suite for defensive AppSec auditing, incomplete-fix variant hunting, parser boundary QA, exploit-chain verification, and sanitized reporting.
+
+Every skill conforms to the AAIF Agent Skills Open Standard (`agentskills.io`) and exchanges records through one shared contract: [`shared/finding-schema.json`](shared/finding-schema.json) (JSON Schema Draft 2020-12), exportable to **OASIS SARIF 2.1.0**.
 
 ## Pipeline Architecture
 
-Each skill runs as an independent unit and exchanges structured findings through a single shared contract: [`shared/finding-schema.json`](shared/finding-schema.json) (JSON Schema Draft 2020-12).
-
-```text
-worktree / diff / target
-        |
-        v
-  individual skills  --->  finding JSON records  --->  shared/validate_finding.py
-        |                                                       |
-        +---- chain-weaver links related IDs via chain_links ---+
+```mermaid
+flowchart LR
+    S0["Stage 0: audit-worktree"] --> S1A["Stage 1A: patch-variant-hunter"]
+    S0 --> S1B["Stage 1B: boundary-breaker"]
+    S1A --> S2["Stage 2: chain-weaver"]
+    S1B --> S2
+    S2 --> S3["Stage 3: repro-forge"]
+    S3 --> VAL["shared/validate_finding.py"]
+    VAL --> SARIF["SARIF 2.1.0 (shared/export_sarif.py)"]
 ```
-
-- Zero external Python dependencies (standard library + `pathlib` only).
-- Findings record `scrubbed: true` only after local paths and secrets are sanitized.
 
 ## Components
 
 | Component | Role | Status |
 | --- | --- | --- |
-| `shared/finding-schema.json` | Unified JSON Schema (Draft 2020-12) for findings and leads | Ready (v0.1.0) |
-| `shared/validate_finding.py` | Zero-dependency CLI validator for single records or arrays | Ready (v0.1.0) |
-| `audit-worktree` | Isolate target git repo, strip untrusted agent rules, and map scope | v0.2 (Ready) |
-| `patch-variant-hunter` | Search codebases for unpatched variants of known fixes | v0.3 (Ready) |
-| `boundary-breaker` | Probe parser, validation, and trust-boundary edge cases | v0.4 (Ready) |
-| `chain-weaver` | Link related leads into multi-step impact chains via capability graph | v0.1 (Ready) |
-| `repro-forge` | Minimize reproducers, scrub paths/secrets, and draft clean reports | v0.5 (Ready) |
-| `full-hunt` | Orchestrator that runs the skills pipeline end to end | Planned |
+| `shared/finding-schema.json` | Unified JSON Schema (Draft 2020-12) for findings and leads | v1.0.0 Ready |
+| `shared/validate_finding.py` | Zero-dependency validator for finding objects and arrays | v1.0.0 Ready |
+| `shared/validate_skill.py` | AAIF `SKILL.md` frontmatter and reference-path linter | v1.0.0 Ready |
+| `shared/export_sarif.py` | Schema-gated OASIS SARIF 2.1.0 exporter for Code Scanning | v1.0.0 Ready |
+| `audit-worktree` | Isolated worktree, agent-rule stripping, hidden-Unicode scan, and `scope.json` | v1.0.0 Ready |
+| `patch-variant-hunter` | Patch diff extraction and regex / Python AST sibling variant scan | v1.0.0 Ready |
+| `boundary-breaker` | Deterministic text/binary/path corpus and bounded differential QA matrix | v1.0.0 Ready |
+| `chain-weaver` | Capability-graph chaining with gadgets, cumulative AND, and skeptic pass | v1.0.0 Ready |
+| `repro-forge` | Delta-minimization, path/token/PEM/IP/entropy scrubber, and report templates | v1.0.0 Ready |
+| `full-hunt` | Lightweight orchestrator routing Stages 0–5 end to end | v1.0.0 Ready |
 
-## Repository Layout
+## Installation
 
-```text
-.
-├── evals/
-│   ├── audit-worktree/        # Dynamic worktree isolation and hygiene evals
-│   ├── boundary-breaker/      # Corpus and differential parser harness evals
-│   ├── chain-weaver/          # Fixture and automated evals for chain-weaver
-│   ├── patch-variant-hunter/  # Dynamic patch extraction and sibling scan evals
-│   ├── repro-forge/           # Dirty fixtures and scrubber/schema evals
-│   └── schema/                # Smoke-test fixtures for finding-schema.json
-├── shared/                    # Shared JSON schema and stdlib validator CLI
-├── skills/
-│   ├── audit-worktree/        # SKILL.md, scripts/prepare_worktree.py, references/
-│   ├── boundary-breaker/      # SKILL.md, scripts/boundary_harness.py, references/
-│   ├── chain-weaver/          # SKILL.md, scripts/chain_graph.py, references/
-│   ├── patch-variant-hunter/  # SKILL.md, scripts/variant_helper.py, references/
-│   └── repro-forge/           # SKILL.md, scripts/scrub.py, references/
-├── .gitignore
-├── LICENSE
-└── README.md
-```
-
-## Quick Commands
+Install into supported coding agents via the Agent Skills CLI or manual folder copy:
 
 ```bash
-# Schema validator smoke tests
-python shared/validate_finding.py evals/schema/valid_finding.json
-python shared/validate_finding.py evals/schema/invalid_finding.json
-
-# Skill evals
-python evals/chain-weaver/run_evals.py
-python evals/audit-worktree/run_evals.py
-python evals/patch-variant-hunter/run_evals.py
-python evals/boundary-breaker/run_evals.py
-python evals/repro-forge/run_evals.py
+# Cross-agent CLI
+npx skills add VyxorDev/appsec-skills-suite
 ```
 
-`validate_finding.py` accepts either a single finding object or a JSON array of finding objects. Exits `0` on valid input and `1` on invalid input.
+Or copy `skills/<skill-name>/` into your agent's skills directory:
+- **Antigravity**: `~/.gemini/config/skills/`
+- **Claude Code**: `~/.claude/skills/`
+- **Gemini CLI**: `~/.gemini/skills/`
+- **Cursor**: `.cursor/skills/`
+
+Requires **Python 3.11+** and `git`. Zero external `pip` dependencies.
+
+## Quickstart
+
+```bash
+# Run AAIF linter, schema/SARIF tests, all 5 skill evals, and full E2E pipeline
+python run_all_evals.py
+
+# Validate a finding record and export GitHub Code Scanning SARIF 2.1.0
+python shared/validate_finding.py evals/schema/valid_finding.json
+python shared/export_sarif.py --input evals/schema/valid_finding.json --output report.sarif
+```
+
+## Scope & Non-Goals
+
+- Designed strictly for **defensive engineering, QA, and authorized security auditing**.
+- Does **not** generate exploit payloads, brute-force tooling, or weaponized attack scripts.
+- Static repo files contain zero real local paths, usernames, or secret-like tokens; all dirty scrubber fixtures are synthesized at runtime inside temporary `.tmp/` folders and deleted on exit.
 
 ## License
 

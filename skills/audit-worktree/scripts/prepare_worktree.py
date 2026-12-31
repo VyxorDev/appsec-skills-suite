@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolate a target git repo in a detached worktree, strip agent rules, and map scope."""
+"""Isolate a target git repo in a detached worktree, strip agent rules, scan Unicode, and map scope."""
 
 from __future__ import annotations
 
@@ -140,6 +140,63 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _is_binary(path: Path) -> bool:
+    try:
+        with path.open("rb") as fh:
+            return b"\x00" in fh.read(8192)
+    except OSError:
+        return True
+
+
+def _unicode_category(cp: int) -> str | None:
+    if 0xE0000 <= cp <= 0xE007F:
+        return "unicode_tag"
+    if (0x202A <= cp <= 0x202E) or (0x2066 <= cp <= 0x2069) or cp in (0x200E, 0x200F):
+        return "bidi_control"
+    if cp in (0x200B, 0x200C, 0x200D) or (0x2060 <= cp <= 0x2064):
+        return "zero_width"
+    return None
+
+
+def _scan_hidden_unicode(worktree: Path) -> list[dict[str, Any]]:
+    anomalies: list[dict[str, Any]] = []
+    worktree_resolved = worktree.resolve()
+
+    for dirpath, dirnames, filenames in os.walk(worktree_resolved, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if d != ".git")
+        for filename in sorted(filenames):
+            full_path = Path(dirpath) / filename
+            if full_path.is_symlink() or _is_binary(full_path):
+                continue
+            rel_posix = full_path.relative_to(worktree_resolved).as_posix()
+            try:
+                text = full_path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+
+            for line_no, line in enumerate(text.splitlines(), start=1):
+                hits_by_cat: dict[str, list[str]] = {}
+                for ch in line:
+                    cp = ord(ch)
+                    cat = _unicode_category(cp)
+                    if cat is not None:
+                        hits_by_cat.setdefault(cat, []).append(f"U+{cp:04X}")
+                for cat in sorted(hits_by_cat):
+                    codes = hits_by_cat[cat]
+                    anomalies.append(
+                        {
+                            "file": rel_posix,
+                            "line": line_no,
+                            "category": cat,
+                            "codepoints": sorted(set(codes)),
+                            "count": len(codes),
+                        }
+                    )
+
+    anomalies.sort(key=lambda item: (item["file"], item["line"], item["category"]))
+    return anomalies
+
+
 def _instruction_category(rel_posix: str) -> str | None:
     lower = rel_posix.lower()
     parts = lower.split("/")
@@ -239,7 +296,6 @@ def _strip_instruction_files(worktree: Path) -> list[dict[str, Any]]:
                 )
                 continue
 
-            # Guard against resolving outside the isolated worktree.
             full_path.resolve().relative_to(worktree_resolved)
             sha256 = _sha256_file(full_path)
             size_bytes = full_path.stat().st_size
@@ -351,6 +407,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
 
     try:
         removed = _strip_instruction_files(worktree)
+        unicode_anomalies = _scan_hidden_unicode(worktree)
         hygiene = {
             "schema_version": SCHEMA_VERSION,
             "repo": repo.name,
@@ -358,6 +415,8 @@ def cmd_prepare(args: argparse.Namespace) -> int:
             "worktree_path": worktree.resolve().as_posix(),
             "stripped_count": len(removed),
             "stripped_files": removed,
+            "unicode_anomaly_count": len(unicode_anomalies),
+            "unicode_anomalies": unicode_anomalies,
         }
         (out_dir / "hygiene-report.json").write_text(
             json.dumps(hygiene, indent=2) + "\n", encoding="utf-8"
@@ -375,6 +434,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
 
     print(
         f"PREPARED: worktree={worktree} stripped={len(removed)} "
+        f"unicode_anomalies={len(unicode_anomalies)} "
         f"in_scope={scope['counts']['in_scope']} excluded={scope['counts']['excluded']}"
     )
     return 0
@@ -414,7 +474,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    prep = sub.add_parser("prepare", help="Create detached worktree, strip rules, map scope.")
+    prep = sub.add_parser("prepare", help="Create detached worktree, strip rules, scan Unicode, map scope.")
     prep.add_argument("--repo", required=True, help="Path to target git repository.")
     prep.add_argument("--out", required=True, help="Output directory for worktree and reports.")
     prep.add_argument("--ref", default="HEAD", help="Git ref to check out detached (default: HEAD).")

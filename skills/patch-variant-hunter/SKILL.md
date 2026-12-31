@@ -1,6 +1,11 @@
 ---
 name: patch-variant-hunter
-description: Audit a repository for incomplete fixes and unpatched sibling code paths based on a git commit, PR diff, or CVE patch. Extract the fix's root-cause pattern, scan in-scope siblings deterministically, verify call-path guards, and emit schema-compliant variant leads with remediation diffs. Do NOT use for blind repo-wide scanning without a reference patch, fuzzing, or exploit chaining.
+description: Audit a repository for incomplete fixes and unpatched sibling code paths based on a git commit, PR diff, or CVE patch. Extract the fix's root-cause pattern, scan in-scope siblings deterministically (with Python AST structural mode), verify call-path guards, and emit schema-compliant variant leads with remediation diffs. Do NOT use for blind repo-wide scanning without a reference patch, fuzzing, or exploit chaining.
+license: MIT
+compatibility: "Requires Python 3.11+ and git (zero external dependencies)"
+metadata:
+  author: "VyxorDev"
+  version: "1.0.0"
 ---
 
 # patch-variant-hunter
@@ -19,7 +24,7 @@ python skills/patch-variant-hunter/scripts/variant_helper.py extract-patch --rep
 ```
 
 ### 2. Abstract Root-Cause Pattern
-Load [references/variant-patterns.md](references/variant-patterns.md) if helpful, and distill the fix into two explicit regexes:
+Load [references/variant-patterns.md](references/variant-patterns.md) if helpful, and distill the fix into two explicit patterns:
 - **Sink / entry-point pattern** (`--pattern`): what the vulnerable operation or sibling handler looks like.
 - **Missing guard pattern** (`--exclude-guard`): what validation, auth check, normalization, or bounds check the patch added.
 
@@ -32,13 +37,14 @@ python skills/patch-variant-hunter/scripts/variant_helper.py scan-siblings \
   --pattern "<sink_regex>" \
   --exclude-guard "<guard_regex>" \
   --patch-commit <commit_hash> \
+  [--ast-python] \
   [--scope <scope.json>] \
   [--known <known-findings.json>] \
   --out <candidates.json> \
   --emit-findings <leads-variants.json>
 ```
 
-Use `--exclude-files a.py,b.py` to skip already-reviewed paths and `--window <n>` (default `15`) to tune the guard search window.
+Use `--ast-python` on Python codebases to match real `ast.Call` nodes and decorator/call guards while ignoring comments, docstrings, and string literals. Non-Python files continue to use regex window scanning.
 
 ### 4. Semantic Verification & Schema Gate
 1. Inspect every candidate in context—check callers, middleware, decorators, and shared wrappers to eliminate false positives where the guard runs upstream.
@@ -52,7 +58,7 @@ python shared/validate_finding.py <leads-variants.json>
 
 ## Hard Anti-Hallucination Gate
 
-- **Never mark a sibling candidate `status: "verified"` solely on regex absence.**
+- **Never mark a sibling candidate `status: "verified"` solely on regex or AST absence.**
 - Confirm the missing guard across the candidate's actual call path (check callers, middleware, decorators, and base classes first).
 - If call-path reachability or upstream enforcement is unconfirmed, keep `status: "lead"` and list the exact verification step needed.
 - Keep `scrubbed: false` until local paths and secrets are confirmed removed.

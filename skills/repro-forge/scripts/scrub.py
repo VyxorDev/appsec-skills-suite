@@ -5,11 +5,32 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
+
+ENTROPY_THRESHOLD = 3.6
+MIN_SECRET_LEN = 16
+
+PEM_KEY_PATTERN = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
+)
+
+PRIVATE_IPV4_PATTERN = re.compile(
+    r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})\b"
+)
+
+SECRET_ASSIGN_PATTERN = re.compile(
+    r"(?i)\b(token|secret|password|passwd|api_key|apikey|access_key|client_secret|private_key)\b"
+    r"(\s*[:=]\s*)([\"']?)([^\s\"'`,;}\]]{16,})\3"
+)
+
+ORDINARY_IDENT_PATTERN = re.compile(r"^[a-z]+(?:[_-][a-z]+)+$")
+CODE_FILE_SUFFIXES = (".py", ".md", ".json", ".txt", ".yml", ".yaml", ".js", ".ts", ".go", ".rs", ".toml", ".cfg", ".ini")
 
 # Ordered so URI forms and specific token prefixes match before generic patterns.
 REDACTION_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
@@ -66,19 +87,75 @@ REDACTION_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
 )
 
 
+def _shannon_entropy(value: str) -> float:
+    if not value:
+        return 0.0
+    counts = Counter(value)
+    length = len(value)
+    return -sum((count / length) * math.log2(count / length) for count in counts.values())
+
+
+def _is_valid_ipv4(ip_str: str) -> bool:
+    parts = ip_str.split(".")
+    if len(parts) != 4:
+        return False
+    return all(part.isdigit() and 0 <= int(part) <= 255 for part in parts)
+
+
+def _is_high_entropy_secret(value: str) -> bool:
+    if len(value) < MIN_SECRET_LEN:
+        return False
+    if value.startswith(("<REDACTED_", "<USER_HOME")):
+        return False
+    if "/" in value or "\\" in value:
+        return False
+    if value.lower().endswith(CODE_FILE_SUFFIXES):
+        return False
+    if ORDINARY_IDENT_PATTERN.fullmatch(value):
+        return False
+    return _shannon_entropy(value) >= ENTROPY_THRESHOLD
+
+
 def scrub_text(text: str) -> str:
-    result = text
+    result = PEM_KEY_PATTERN.sub("<REDACTED_PRIVATE_KEY>", text)
     for _name, pattern, replacement in REDACTION_RULES:
         result = pattern.sub(replacement, result)
+
+    def _replace_ipv4(match: re.Match[str]) -> str:
+        val = match.group(0)
+        return "<REDACTED_PRIVATE_IP>" if _is_valid_ipv4(val) else val
+
+    result = PRIVATE_IPV4_PATTERN.sub(_replace_ipv4, result)
+
+    def _replace_secret(match: re.Match[str]) -> str:
+        key, sep, quote, val = match.groups()
+        if _is_high_entropy_secret(val):
+            return f"{key}{sep}{quote}<REDACTED_HIGH_ENTROPY_SECRET>{quote}"
+        return match.group(0)
+
+    result = SECRET_ASSIGN_PATTERN.sub(_replace_secret, result)
     return result
 
 
 def detect_text_leaks(text: str) -> list[tuple[int, str]]:
     findings: list[tuple[int, str]] = []
+
+    for pem_match in PEM_KEY_PATTERN.finditer(text):
+        line_no = text.count("\n", 0, pem_match.start()) + 1
+        findings.append((line_no, "pem_private_key"))
+
     for line_no, line in enumerate(text.splitlines(), start=1):
         for name, pattern, _replacement in REDACTION_RULES:
             if pattern.search(line) is not None:
                 findings.append((line_no, name))
+        for ip_match in PRIVATE_IPV4_PATTERN.finditer(line):
+            if _is_valid_ipv4(ip_match.group(0)):
+                findings.append((line_no, "private_ipv4"))
+                break
+        for sec_match in SECRET_ASSIGN_PATTERN.finditer(line):
+            if _is_high_entropy_secret(sec_match.group(4)):
+                findings.append((line_no, "high_entropy_secret"))
+                break
     return findings
 
 
@@ -95,9 +172,19 @@ def _scrub_json_node(node: Any) -> Any:
 def _detect_json_leaks(node: Any, path: str = "$") -> list[tuple[str, str]]:
     leaks: list[tuple[str, str]] = []
     if isinstance(node, str):
+        if PEM_KEY_PATTERN.search(node) is not None:
+            leaks.append((path, "pem_private_key"))
         for name, pattern, _replacement in REDACTION_RULES:
             if pattern.search(node) is not None:
                 leaks.append((path, name))
+        for ip_match in PRIVATE_IPV4_PATTERN.finditer(node):
+            if _is_valid_ipv4(ip_match.group(0)):
+                leaks.append((path, "private_ipv4"))
+                break
+        for sec_match in SECRET_ASSIGN_PATTERN.finditer(node):
+            if _is_high_entropy_secret(sec_match.group(4)):
+                leaks.append((path, "high_entropy_secret"))
+                break
     elif isinstance(node, list):
         for idx, item in enumerate(node):
             leaks.extend(_detect_json_leaks(item, f"{path}[{idx}]"))
@@ -141,7 +228,7 @@ def _write_output(text: str, input_path: Path, output_arg: str | None, in_place:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Scrub local paths, tokens, and emails from logs, reports, or findings JSON."
+        description="Scrub local paths, tokens, keys, private IPs, secrets, and emails."
     )
     parser.add_argument("input", help="Path to text/markdown file or JSON file.")
     parser.add_argument("--json", action="store_true", help="Parse and scrub as JSON (single object or array).")

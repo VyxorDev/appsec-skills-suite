@@ -209,6 +209,50 @@ def _build_cmd(template: list[str], mode: str, value: str) -> list[str]:
     return [part.replace(token, value) for part in template]
 
 
+def _format_safe_repro(
+    template: list[str],
+    mode: str,
+    case: dict[str, Any],
+    corpus_dir: Path,
+    target_file: str,
+) -> str:
+    """Format a portable repro_command without leaking absolute local temp paths."""
+    safe_tokens: list[str] = []
+    exe_norm = str(Path(sys.executable).resolve()).lower()
+    corpus_norm = str(corpus_dir.resolve()).lower()
+    cwd_norm = str(Path.cwd().resolve()).lower()
+
+    placeholder = (
+        f"<corpus>/{case['path']}" if mode == "file" else str(case["value"])
+    )
+
+    for raw in template:
+        tok = raw.replace("{file}" if mode == "file" else "{value}", placeholder)
+        try:
+            resolved_low = str(Path(raw).resolve()).lower()
+        except OSError:
+            resolved_low = ""
+
+        if resolved_low and resolved_low == exe_norm:
+            safe_tokens.append("python")
+        elif "{file}" in raw or "{value}" in raw:
+            safe_tokens.append(tok)
+        elif target_file and resolved_low and (
+            resolved_low.startswith(corpus_norm) or resolved_low.startswith(cwd_norm)
+        ):
+            p = Path(raw)
+            if p.is_absolute():
+                safe_tokens.append(target_file if p.name == Path(target_file).name else p.name)
+            else:
+                safe_tokens.append(raw.replace("\\", "/"))
+        elif Path(raw).is_absolute():
+            safe_tokens.append(target_file if target_file and Path(raw).name == Path(target_file).name else Path(raw).name)
+        else:
+            safe_tokens.append(tok)
+
+    return shlex.join(safe_tokens)
+
+
 def _build_findings(
     anomalies: list[dict[str, Any]],
     repo_name: str,
@@ -288,7 +332,6 @@ def cmd_run_matrix(args: argparse.Namespace, cmd_template: list[str]) -> int:
         print(f"ERROR: no cases with mode={mode!r} in {manifest_path}", file=sys.stderr)
         return 1
 
-    # Run baselines first so differential checks always have reference output.
     ordered_cases = sorted(cases, key=lambda c: (0 if not c.get("baseline_case_id") else 1, c["case_id"]))
     baseline_results: dict[str, dict[str, Any]] = {}
     results: list[dict[str, Any]] = []
@@ -296,7 +339,7 @@ def cmd_run_matrix(args: argparse.Namespace, cmd_template: list[str]) -> int:
     suppressed_count = 0
 
     repo_name = args.repo or "local-target"
-    target_file = args.target_file or ""
+    target_file = (args.target_file or "").replace("\\", "/")
     fp_prefix = target_file or "target"
 
     for case in ordered_cases:
@@ -308,7 +351,7 @@ def cmd_run_matrix(args: argparse.Namespace, cmd_template: list[str]) -> int:
             arg_val = str(case["value"])
 
         cmd = _build_cmd(cmd_template, mode, arg_val)
-        repro_command = shlex.join(cmd)
+        safe_repro = _format_safe_repro(cmd_template, mode, case, corpus_dir, target_file)
 
         anomaly_type: str | None = None
         detail = ""
@@ -341,8 +384,16 @@ def cmd_run_matrix(args: argparse.Namespace, cmd_template: list[str]) -> int:
         except subprocess.TimeoutExpired as exc:
             anomaly_type = "hang"
             detail = f"timed out after {args.timeout}s"
-            stdout = _truncate(exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or ""))
-            stderr = _truncate(exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or ""))
+            stdout = _truncate(
+                exc.stdout.decode("utf-8", errors="replace")
+                if isinstance(exc.stdout, bytes)
+                else (exc.stdout or "")
+            )
+            stderr = _truncate(
+                exc.stderr.decode("utf-8", errors="replace")
+                if isinstance(exc.stderr, bytes)
+                else (exc.stderr or "")
+            )
 
         norm_stdout = _normalize_stdout(stdout)
         baseline_id = case.get("baseline_case_id")
@@ -371,7 +422,7 @@ def cmd_run_matrix(args: argparse.Namespace, cmd_template: list[str]) -> int:
             "anomaly_type": anomaly_type,
             "detail": detail,
             "fingerprint": fingerprint,
-            "repro_command": repro_command,
+            "repro_command": safe_repro,
             "stdout": stdout,
             "stderr": stderr,
             "norm_stdout": norm_stdout,

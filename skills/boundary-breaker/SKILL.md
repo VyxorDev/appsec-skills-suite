@@ -1,6 +1,11 @@
 ---
 name: boundary-breaker
-description: Run defensive parser, CLI, file-ingestion, encoding/UTF-8 BOM, path-normalization, and boundary-input QA using a deterministic local corpus and bounded differential matrix. Use when testing how parsers or CLI handlers behave on malformed bytes, BOM prefixes, Windows/POSIX path quirks, empty/truncated inputs, or huge lines. Do NOT use for web app pentesting, patch-variant diffing, or exploit chaining.
+description: Run defensive parser, CLI, file-ingestion, encoding/UTF-8 BOM, path-normalization, and boundary-input QA using a deterministic local corpus and bounded differential matrix. Use when testing how parsers or CLI handlers behave on malformed bytes, BOM prefixes, Windows/POSIX path quirks, empty/truncated inputs, hangs, or huge lines. Do NOT use for web app pentesting, patch-variant diffing, or exploit chaining.
+license: MIT
+compatibility: "Requires Python 3.11+ (zero external dependencies)"
+metadata:
+  author: "VyxorDev"
+  version: "1.0.0"
 ---
 
 # boundary-breaker
@@ -37,7 +42,7 @@ python skills/boundary-breaker/scripts/boundary_harness.py run-matrix \
   -- <target_cmd_with_{file}_or_{value}>
 ```
 
-The harness flags hangs (`TimeoutExpired`), crashes (negative exit or traceback/panic markers), and silent differential mismatches against clean baseline cases.
+The harness flags hangs (`TimeoutExpired`), crashes (negative exit or traceback/panic markers), and silent differential mismatches against clean baseline cases. Emitted `repro_command` values use relative placeholders to avoid leaking local absolute temp paths.
 
 ### 4. Triage & Schema Gate
 1. Load [references/triage-criteria.md](references/triage-criteria.md) to separate real bugs (unhandled tracebacks, hangs, silent BOM/path corruption) from clean expected rejections.

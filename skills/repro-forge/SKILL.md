@@ -1,6 +1,11 @@
 ---
 name: repro-forge
-description: Minimize failing reproducers via delta-debugging, scrub local paths, tokens, and emails from crash logs or findings JSON, and draft concise GitHub Issues or private Security Advisories. Use when preparing verified bug reports or sanitized finding handoffs. Do NOT use for broad codebase scanning, patch-variant diffing, or exploit chaining.
+description: Minimize failing reproducers via delta-debugging, scrub local paths, tokens, private keys, private IPs, high-entropy secrets, and emails from crash logs or findings JSON, and draft concise GitHub Issues or private Security Advisories. Use when preparing verified bug reports or sanitized finding handoffs. Do NOT use for broad codebase scanning, patch-variant diffing, or exploit chaining.
+license: MIT
+compatibility: "Requires Python 3.11+ (zero external dependencies)"
+metadata:
+  author: "VyxorDev"
+  version: "1.0.0"
 ---
 
 # repro-forge
@@ -34,7 +39,7 @@ python skills/repro-forge/scripts/scrub.py --check --json <scrubbed-findings.jso
 python skills/repro-forge/scripts/scrub.py --check <scrubbed-report.md>
 ```
 
-Both `--check` commands must exit `0`.
+Both `--check` commands must exit `0`. The scrubber covers user paths, URI paths, GitHub/AWS/JWT/Bearer/API tokens, PEM private keys, RFC1918 private IPs, high-entropy secret assignments, and emails.
 
 ### 5. Schema Gate & Progressive Disclosure Output
 Validate the scrubbed findings JSON (must exit `0`):
@@ -51,7 +56,7 @@ Do not load both templates unless both deliverables are explicitly requested.
 
 ## Hard Anti-Hallucination & Privacy Gate
 
-- Never paste raw logs containing local home directories, tokens, keys, or private emails into a report.
+- Never paste raw logs containing local home directories, tokens, keys, private IPs, or private emails into a report.
 - Never set `"scrubbed": true` manually — let `scrub.py --json` flip it only after passing its internal leak check and confirming `scrub.py --check` exits `0`.
 - Never fabricate stack traces, exit codes, affected versions, or benchmark numbers.
 

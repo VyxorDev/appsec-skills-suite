@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Defensive patch-context extraction and sibling variant scanner."""
+"""Defensive patch-context extraction and sibling variant scanner (regex + Python AST)."""
 
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -147,8 +148,7 @@ def cmd_extract_patch(args: argparse.Namespace) -> int:
 def _is_binary(path: Path) -> bool:
     try:
         with path.open("rb") as fh:
-            chunk = fh.read(8192)
-        return b"\x00" in chunk
+            return b"\x00" in fh.read(8192)
     except OSError:
         return True
 
@@ -161,6 +161,106 @@ def _find_enclosing_symbol(lines: list[str], zero_based_idx: int) -> str | None:
             if match:
                 return match.group(1)
     return None
+
+
+def _expr_names(expr: ast.AST) -> list[str]:
+    names: list[str] = []
+    if isinstance(expr, ast.Name):
+        names.append(expr.id)
+    elif isinstance(expr, ast.Attribute):
+        names.append(expr.attr)
+        parts = [expr.attr]
+        cur = expr.value
+        while isinstance(cur, ast.Attribute):
+            parts.append(cur.attr)
+            cur = cur.value
+        if isinstance(cur, ast.Name):
+            parts.append(cur.id)
+            names.append(".".join(reversed(parts)))
+    elif isinstance(expr, ast.Call):
+        names.extend(_expr_names(expr.func))
+    return names
+
+
+def _matches_any_name(names: list[str], pattern: re.Pattern[str]) -> bool:
+    return any(pattern.search(n) is not None for n in names)
+
+
+def _scope_has_guard_ast(
+    scope_node: ast.AST,
+    guard_re: re.Pattern[str],
+    is_module_scope: bool,
+    sink_lineno: int,
+) -> bool:
+    if isinstance(scope_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        for dec in scope_node.decorator_list:
+            if _matches_any_name(_expr_names(dec), guard_re):
+                return True
+
+    def _walk_scope(node: ast.AST) -> bool:
+        for child in ast.iter_child_nodes(node):
+            # Do not leak guards from nested function/class definitions into outer scope.
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if (
+                isinstance(child, ast.Call)
+                and _matches_any_name(_expr_names(child.func), guard_re)
+                and getattr(child, "lineno", sink_lineno) < sink_lineno
+            ):
+                return True
+            if _walk_scope(child):
+                return True
+        return False
+
+    return _walk_scope(scope_node)
+
+
+def _scan_python_ast(
+    source_text: str,
+    rel: str,
+    sink_re: re.Pattern[str],
+    guard_re: re.Pattern[str] | None,
+) -> list[dict[str, Any]]:
+    try:
+        tree = ast.parse(source_text, filename=rel)
+    except SyntaxError:
+        return []
+
+    lines = source_text.splitlines()
+    raw_hits: list[dict[str, Any]] = []
+
+    def _visit(node: ast.AST, scope_node: ast.AST, symbol: str | None, is_mod: bool) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for child in ast.iter_child_nodes(node):
+                _visit(child, node, node.name, False)
+            return
+        if isinstance(node, ast.ClassDef):
+            for child in ast.iter_child_nodes(node):
+                _visit(child, scope_node, symbol, is_mod)
+            return
+
+        if isinstance(node, ast.Call) and _matches_any_name(_expr_names(node.func), sink_re):
+            line_start = getattr(node, "lineno", 1)
+            if guard_re is None or not _scope_has_guard_ast(scope_node, guard_re, is_mod, line_start):
+                line_end = max(line_start, getattr(node, "end_lineno", line_start) or line_start)
+                snippet = lines[line_start - 1].strip() if 1 <= line_start <= len(lines) else ""
+                fp = f"{rel}:{symbol}" if symbol else f"{rel}:{line_start}"
+                raw_hits.append(
+                    {
+                        "file": rel,
+                        "line_start": line_start,
+                        "line_end": line_end,
+                        "symbol": symbol,
+                        "snippet": snippet,
+                        "fingerprint": fp,
+                    }
+                )
+
+        for child in ast.iter_child_nodes(node):
+            _visit(child, scope_node, symbol, is_mod)
+
+    _visit(tree, tree, None, True)
+    return raw_hits
 
 
 def _collect_files(repo: Path, scope_path: str | None, exclude_files: set[str]) -> list[str]:
@@ -208,15 +308,17 @@ def _build_findings(
     sink_pattern: str,
     guard_pattern: str | None,
     window: int,
+    ast_mode: bool,
 ) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     for idx, cand in enumerate(candidates, start=1):
         symbol = cand["symbol"]
         location = f"{cand['file']} ({symbol})" if symbol else cand["file"]
+        mode_note = "ast-python" if ast_mode and cand["file"].lower().endswith(".py") else f"regex +/-{window} lines"
         guard_note = (
-            f"without guard /{guard_pattern}/ within +/-{window} lines"
+            f"without guard /{guard_pattern}/ ({mode_note})"
             if guard_pattern
-            else "matched sink pattern (no exclude-guard supplied)"
+            else f"matched sink pattern ({mode_note}, no exclude-guard supplied)"
         )
         summary = (
             f"Potential unpatched sibling at {location} line {cand['line_start']}: "
@@ -308,10 +410,20 @@ def cmd_scan_siblings(args: argparse.Namespace) -> int:
             continue
 
         try:
-            lines = full_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            source_text = full_path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
 
+        if args.ast_python and rel.lower().endswith(".py"):
+            hits = _scan_python_ast(source_text, rel, sink_re, guard_re)
+            for hit in hits:
+                if hit["fingerprint"] in known_fps:
+                    suppressed_count += 1
+                    continue
+                candidates.append(hit)
+            continue
+
+        lines = source_text.splitlines()
         for idx, line in enumerate(lines):
             if sink_re.search(line) is None:
                 continue
@@ -347,6 +459,7 @@ def cmd_scan_siblings(args: argparse.Namespace) -> int:
         "patch_reference": patch_reference,
         "pattern": args.pattern,
         "exclude_guard": args.exclude_guard,
+        "ast_python": bool(args.ast_python),
         "window": args.window,
         "suppressed_count": suppressed_count,
         "candidate_count": len(candidates),
@@ -364,6 +477,7 @@ def cmd_scan_siblings(args: argparse.Namespace) -> int:
             sink_pattern=args.pattern,
             guard_pattern=args.exclude_guard,
             window=args.window,
+            ast_mode=bool(args.ast_python),
         )
         findings_path = Path(args.emit_findings).resolve()
         findings_path.parent.mkdir(parents=True, exist_ok=True)
@@ -371,7 +485,7 @@ def cmd_scan_siblings(args: argparse.Namespace) -> int:
 
     print(
         f"SCANNED: files={len(rel_files)} candidates={len(candidates)} "
-        f"suppressed={suppressed_count} out={out_path}"
+        f"suppressed={suppressed_count} ast_python={bool(args.ast_python)} out={out_path}"
     )
     return 0
 
@@ -392,7 +506,8 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--repo", required=True, help="Path to target repository or worktree.")
     scan.add_argument("--pattern", required=True, help="Regex matching the vulnerable sink or handler.")
     scan.add_argument("--exclude-guard", help="Regex matching the fix guard expected nearby.")
-    scan.add_argument("--window", type=int, default=15, help="Line window around match for guard check (default: 15).")
+    scan.add_argument("--ast-python", action="store_true", help="Use stdlib AST call/decorator matching for .py files.")
+    scan.add_argument("--window", type=int, default=15, help="Line window around match for regex guard check (default: 15).")
     scan.add_argument("--scope", help="Optional scope.json generated by audit-worktree.")
     scan.add_argument("--known", help="Optional known-findings.json ledger for deduplication.")
     scan.add_argument("--patch-commit", help="Reference commit/PR identifier stored in patch_reference.")
