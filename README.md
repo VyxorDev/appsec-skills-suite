@@ -24,7 +24,7 @@ worktree / diff / target
 | --- | --- | --- |
 | `shared/finding-schema.json` | Unified JSON Schema (Draft 2020-12) for findings and leads | Ready (v0.1.0) |
 | `shared/validate_finding.py` | Zero-dependency CLI validator for single records or arrays | Ready (v0.1.0) |
-| `audit-worktree` | Review local diffs and worktree changes for bugs and security risks | Planned |
+| `audit-worktree` | Isolate target git repo, strip untrusted agent rules, and map scope | v0.2 (Ready) |
 | `patch-variant-hunter` | Search codebases for unpatched variants of known fixes | Planned |
 | `boundary-breaker` | Probe parser, validation, and trust-boundary edge cases | Planned |
 | `chain-weaver` | Link related leads into multi-step impact chains via capability graph | v0.1 (Ready) |
@@ -36,10 +36,12 @@ worktree / diff / target
 ```text
 .
 ├── evals/
+│   ├── audit-worktree/    # Dynamic worktree isolation and hygiene evals
 │   ├── chain-weaver/      # Fixture and automated evals for chain-weaver
 │   └── schema/            # Smoke-test fixtures for finding-schema.json
 ├── shared/                # Shared JSON schema and stdlib validator CLI
 ├── skills/
+│   ├── audit-worktree/    # SKILL.md, scripts/prepare_worktree.py, references/
 │   └── chain-weaver/      # SKILL.md, scripts/chain_graph.py, references/
 ├── .gitignore
 ├── LICENSE
@@ -53,8 +55,9 @@ worktree / diff / target
 python shared/validate_finding.py evals/schema/valid_finding.json
 python shared/validate_finding.py evals/schema/invalid_finding.json
 
-# chain-weaver evals
+# Skill evals
 python evals/chain-weaver/run_evals.py
+python evals/audit-worktree/run_evals.py
 ```
 
 `validate_finding.py` accepts either a single finding object or a JSON array of finding objects. Exits `0` on valid input and `1` on invalid input.
