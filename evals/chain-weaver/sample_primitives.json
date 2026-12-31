@@ -1,0 +1,140 @@
+[
+  {
+    "id": "F-01",
+    "title": "Unauthenticated debug route leaks internal admin service path",
+    "requires": [],
+    "provides": ["leak_config_meta"],
+    "base_severity": "low",
+    "boundary_from": "anonymous",
+    "boundary_to": "anonymous",
+    "target": {
+      "repo": "acme/portal",
+      "commit": "1111111111111111111111111111111111111111",
+      "file": "src/debug_info.py",
+      "line_start": 12,
+      "line_end": 28,
+      "symbol": "get_service_map"
+    },
+    "evidence": {
+      "summary": "Public /status/debug endpoint returns internal service hostnames and route prefixes.",
+      "repro_command": null,
+      "observed_output": null,
+      "patch_reference": null
+    }
+  },
+  {
+    "id": "F-02",
+    "title": "Webhook preview fetches internal host URLs without allowlist",
+    "requires": ["leak_config_meta"],
+    "provides": ["ssrf_internal"],
+    "base_severity": "medium",
+    "boundary_from": "anonymous",
+    "boundary_to": "internal_service",
+    "target": {
+      "repo": "acme/portal",
+      "commit": "1111111111111111111111111111111111111111",
+      "file": "src/webhooks.py",
+      "line_start": 64,
+      "line_end": 91,
+      "symbol": "preview_webhook"
+    },
+    "evidence": {
+      "summary": "Caller-supplied preview URL accepts private service hostnames discovered from service map.",
+      "repro_command": null,
+      "observed_output": null,
+      "patch_reference": null
+    }
+  },
+  {
+    "id": "F-03",
+    "title": "Internal admin role endpoint trusts source network without auth",
+    "requires": ["ssrf_internal"],
+    "provides": ["privilege_escalation"],
+    "base_severity": "high",
+    "boundary_from": "internal_service",
+    "boundary_to": "admin_plane",
+    "target": {
+      "repo": "acme/portal",
+      "commit": "1111111111111111111111111111111111111111",
+      "file": "src/admin_api.py",
+      "line_start": 105,
+      "line_end": 134,
+      "symbol": "promote_account"
+    },
+    "evidence": {
+      "summary": "Internal-only route promotes account role for alice when reached from internal network.",
+      "repro_command": null,
+      "observed_output": null,
+      "patch_reference": null
+    }
+  },
+  {
+    "id": "F-04",
+    "title": "Verbose version header returned on static asset response",
+    "requires": [],
+    "provides": ["banner_disclosure"],
+    "base_severity": "low",
+    "boundary_from": "anonymous",
+    "boundary_to": "anonymous",
+    "target": {
+      "repo": "acme/portal",
+      "commit": "1111111111111111111111111111111111111111",
+      "file": "src/headers.py",
+      "line_start": 5,
+      "line_end": 11,
+      "symbol": "add_server_header"
+    },
+    "evidence": {
+      "summary": "Static responses include build tag; no downstream primitive consumes banner_disclosure.",
+      "repro_command": null,
+      "observed_output": null,
+      "patch_reference": null
+    }
+  },
+  {
+    "id": "F-05",
+    "title": "Profile export exposes cached tenant alias to same-role user",
+    "requires": ["cycle_tag_b"],
+    "provides": ["cycle_tag_a"],
+    "base_severity": "low",
+    "boundary_from": "authenticated_user",
+    "boundary_to": "authenticated_user",
+    "target": {
+      "repo": "acme/portal",
+      "commit": "1111111111111111111111111111111111111111",
+      "file": "src/profile.py",
+      "line_start": 30,
+      "line_end": 44,
+      "symbol": "export_profile"
+    },
+    "evidence": {
+      "summary": "Mutual cycle test fixture node A (non-escalating, same boundary).",
+      "repro_command": null,
+      "observed_output": null,
+      "patch_reference": null
+    }
+  },
+  {
+    "id": "F-06",
+    "title": "Tenant alias lookup echoes cached profile handle to same-role user",
+    "requires": ["cycle_tag_a"],
+    "provides": ["cycle_tag_b"],
+    "base_severity": "low",
+    "boundary_from": "authenticated_user",
+    "boundary_to": "authenticated_user",
+    "target": {
+      "repo": "acme/portal",
+      "commit": "1111111111111111111111111111111111111111",
+      "file": "src/tenant_alias.py",
+      "line_start": 18,
+      "line_end": 35,
+      "symbol": "resolve_alias"
+    },
+    "evidence": {
+      "summary": "Mutual cycle test fixture node B (non-escalating, same boundary).",
+      "repro_command": null,
+      "observed_output": null,
+      "patch_reference": null
+    }
+  }
+]

@@ -16,10 +16,9 @@ worktree / diff / target
 ```
 
 - Zero external Python dependencies (standard library + `pathlib` only).
-- Skills will live under `skills/` starting in Phase 2.
 - Findings record `scrubbed: true` only after local paths and secrets are sanitized.
 
-## Planned Components
+## Components
 
 | Component | Role | Status |
 | --- | --- | --- |
@@ -28,7 +27,7 @@ worktree / diff / target
 | `audit-worktree` | Review local diffs and worktree changes for bugs and security risks | Planned |
 | `patch-variant-hunter` | Search codebases for unpatched variants of known fixes | Planned |
 | `boundary-breaker` | Probe parser, validation, and trust-boundary edge cases | Planned |
-| `chain-weaver` | Link related leads into multi-step bug or exploit chains | Planned |
+| `chain-weaver` | Link related leads into multi-step impact chains via capability graph | v0.1 (Ready) |
 | `repro-forge` | Build minimal, reproducible test cases for reported leads | Planned |
 | `full-hunt` | Orchestrator that runs the skills pipeline end to end | Planned |
 
@@ -36,22 +35,29 @@ worktree / diff / target
 
 ```text
 .
-├── evals/schema/          # Smoke-test fixtures for finding-schema.json
+├── evals/
+│   ├── chain-weaver/      # Fixture and automated evals for chain-weaver
+│   └── schema/            # Smoke-test fixtures for finding-schema.json
 ├── shared/                # Shared JSON schema and stdlib validator CLI
-├── skills/                # Placeholder; skills added starting in Phase 2
+├── skills/
+│   └── chain-weaver/      # SKILL.md, scripts/chain_graph.py, references/
 ├── .gitignore
 ├── LICENSE
 └── README.md
 ```
 
-## Validate a Finding Record
+## Quick Commands
 
 ```bash
+# Schema validator smoke tests
 python shared/validate_finding.py evals/schema/valid_finding.json
 python shared/validate_finding.py evals/schema/invalid_finding.json
+
+# chain-weaver evals
+python evals/chain-weaver/run_evals.py
 ```
 
-Accepts either a single finding object or a JSON array of finding objects. Exits `0` on valid input and `1` on invalid input.
+`validate_finding.py` accepts either a single finding object or a JSON array of finding objects. Exits `0` on valid input and `1` on invalid input.
 
 ## License
 
