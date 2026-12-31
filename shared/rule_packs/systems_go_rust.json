@@ -1,0 +1,98 @@
+[
+  {
+    "id": "SYS-GO-CMD-001",
+    "title": "Go exec.Command invocation with potentially dynamic arguments or shell wrapper",
+    "category": "command-injection",
+    "default_severity": "high",
+    "file_globs": ["*.go"],
+    "pattern": "\\bexec\\.Command(?:Context)?\\s*\\(",
+    "exclude_guard": null,
+    "capability_provides": ["rce"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Can caller-controlled input enter the command name or shell-interpreted argument (e.g. sh -c)?",
+      "Are arguments passed as separate argv elements without invoking a shell?"
+    ],
+    "remediation_hint": "Pass fixed executable names and discrete argv slices; avoid wrapping inputs in sh -c."
+  },
+  {
+    "id": "SYS-PATH-001",
+    "title": "Unvalidated filesystem path join or open sink in Go/Rust",
+    "category": "path-traversal",
+    "default_severity": "medium",
+    "file_globs": ["*.go", "*.rs"],
+    "pattern": "(?:filepath\\.Join\\s*\\(|\\bos\\.Open(?:File)?\\s*\\(|std::fs::File::open\\s*\\(|fs::File::open\\s*\\()",
+    "exclude_guard": "(?:filepath\\.Clean|filepath\\.Rel|canonicalize|starts_with\\s*\\(|is_relative_to)",
+    "capability_provides": ["path_traversal"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does external or CLI-supplied path input flow into this join/open call?",
+      "Is the canonicalized path verified to stay within an intended root directory?"
+    ],
+    "remediation_hint": "Canonicalize the resolved path and reject entries escaping the allowed base directory."
+  },
+  {
+    "id": "SYS-UNSAFE-001",
+    "title": "Unsafe memory operation (unsafe.Pointer / Rust unsafe block)",
+    "category": "memory-safety",
+    "default_severity": "medium",
+    "file_globs": ["*.go", "*.rs"],
+    "pattern": "(?:\\bunsafe\\.Pointer\\b|\\bunsafe\\s*\\{)",
+    "exclude_guard": null,
+    "capability_provides": ["rce"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Are pointer bounds, alignment, and lifetimes explicitly verified before the unsafe operation?",
+      "Can safe standard-library abstractions replace this unsafe block?"
+    ],
+    "remediation_hint": "Minimize unsafe scope, validate bounds/alignment, and document safety invariants."
+  },
+  {
+    "id": "SYS-C-CMD-001",
+    "title": "C/C++ shell execution via system() or popen()",
+    "category": "command-injection",
+    "default_severity": "high",
+    "file_globs": ["*.c", "*.h", "*.cpp", "*.cc", "*.hpp"],
+    "pattern": "\\b(?:system|popen)\\s*\\(",
+    "exclude_guard": null,
+    "capability_provides": ["rce"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Can untrusted input reach the command string passed to system() or popen()?",
+      "Can this call be replaced with execve/posix_spawn using an explicit argument array?"
+    ],
+    "remediation_hint": "Avoid system()/popen() and invoke executables directly with execve/posix_spawn."
+  },
+  {
+    "id": "SYS-GO-READ-001",
+    "title": "Potentially unbounded io.ReadAll / ioutil.ReadAll read",
+    "category": "resource-exhaustion",
+    "default_severity": "low",
+    "file_globs": ["*.go"],
+    "pattern": "\\b(?:io|ioutil)\\.ReadAll\\s*\\(",
+    "exclude_guard": "io\\.LimitReader",
+    "capability_provides": ["leak_config_meta"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does the reader come from an untrusted network body, upload, or user-supplied file?",
+      "Is the read wrapped with io.LimitReader to cap memory usage?"
+    ],
+    "remediation_hint": "Wrap untrusted readers with io.LimitReader(r, maxBytes) before calling io.ReadAll."
+  },
+  {
+    "id": "SYS-UTF8-001",
+    "title": "Unchecked raw UTF-8 byte decoding",
+    "category": "parser-edge-case",
+    "default_severity": "medium",
+    "file_globs": ["*.rs", "*.go"],
+    "pattern": "(?:from_utf8_unchecked|utf8\\.Valid\\s*\\(\\s*\\)|from_utf8_lossy)",
+    "exclude_guard": "(?:utf8\\.Valid|from_utf8\\s*\\()",
+    "capability_provides": ["leak_config_meta"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can malformed non-UTF-8 bytes reach this decoder?",
+      "Does from_utf8_unchecked violate memory safety or silently corrupt parsed data?"
+    ],
+    "remediation_hint": "Validate UTF-8 explicitly with std::str::from_utf8 or utf8.Valid and return a clean error."
+  }
+]

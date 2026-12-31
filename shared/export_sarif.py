@@ -160,9 +160,6 @@ def main(argv: list[str] | None = None) -> int:
         records = [data]
         errors = validate_finding(data, schema, "$")
     elif isinstance(data, list):
-        if not data:
-            print("FAIL: input array must contain at least one finding record", file=sys.stderr)
-            return 1
         records = data
         errors = []
         for idx, item in enumerate(data):

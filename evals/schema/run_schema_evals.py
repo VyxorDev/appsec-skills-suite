@@ -15,6 +15,7 @@ VALID_FIXTURE = EVAL_DIR / "valid_finding.json"
 INVALID_FIXTURE = EVAL_DIR / "invalid_finding.json"
 VALIDATOR = REPO_ROOT / "shared" / "validate_finding.py"
 EXPORTER = REPO_ROOT / "shared" / "export_sarif.py"
+CHECK_GATES = REPO_ROOT / "shared" / "check_gates.py"
 TMP_DIR = EVAL_DIR / ".tmp"
 
 
@@ -91,6 +92,28 @@ def main() -> int:
         assert sarif_results[2]["level"] == "note"
         assert "region" not in sarif_results[2]["locations"][0]["physicalLocation"]
         results.append(("PASS", "export_sarif.py produced valid SARIF 2.1.0 with rules, POSIX URIs, and severity scores"))
+
+        # 5. 0-finding clean run in export_sarif.py and check_gates.py
+        empty_dir = TMP_DIR / "empty_run"
+        empty_dir.mkdir(parents=True, exist_ok=True)
+        empty_prims = empty_dir / "primitives.json"
+        empty_scrubbed = empty_dir / "findings-scrubbed.json"
+        empty_sarif = empty_dir / "report.sarif"
+        empty_prims.write_text("[]\n", encoding="utf-8")
+        empty_scrubbed.write_text("[]\n", encoding="utf-8")
+
+        e_empty = _run([sys.executable, str(EXPORTER), "--input", str(empty_scrubbed), "--output", str(empty_sarif)])
+        assert e_empty.returncode == 0, f"export_sarif empty failed: {e_empty.stdout}{e_empty.stderr}"
+        es_data = json.loads(empty_sarif.read_text(encoding="utf-8"))
+        assert es_data["version"] == "2.1.0"
+        assert es_data["runs"][0]["tool"]["driver"]["rules"] == []
+        assert es_data["runs"][0]["results"] == []
+
+        for stage in ("chain", "scrub", "sarif"):
+            g = _run([sys.executable, str(CHECK_GATES), "--stage", stage, "--dir", str(empty_dir)])
+            assert g.returncode == 0, f"check_gates {stage} failed on 0-finding run: {g.stdout}{g.stderr}"
+            assert "0 findings" in g.stdout, f"Expected clean-pass note for {stage}: {g.stdout}"
+        results.append(("PASS", "0-finding clean run passed export_sarif.py and check_gates (chain, scrub, sarif)"))
 
         for status, msg in results:
             print(f"{status}: {msg}")

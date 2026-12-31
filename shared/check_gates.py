@@ -111,6 +111,8 @@ def check_chain(audit_dir: Path) -> int:
         data = _load_json(prim_file)
         if isinstance(data, list):
             prim_count = len(data)
+            if prim_count == 0:
+                return _pass("chain", "0 findings — clean pass (empty primitives.json)")
 
     if prim_count >= 2:
         if not chains_file.is_file():
@@ -158,6 +160,10 @@ def check_scrub(audit_dir: Path) -> int:
                 f'python skills/repro-forge/scripts/scrub.py --json "{p}" --in-place',
             )
 
+        data = _load_json(p)
+        if isinstance(data, list) and len(data) == 0:
+            continue
+
         val = subprocess.run(
             [sys.executable, str(VALIDATE_FINDING), str(p)],
             cwd=REPO_ROOT,
@@ -172,7 +178,6 @@ def check_scrub(audit_dir: Path) -> int:
                 f'python shared/validate_finding.py "{p}"',
             )
 
-        data = _load_json(p)
         items = [data] if isinstance(data, dict) else data
         if not all(isinstance(item, dict) and item.get("scrubbed") is True for item in items):
             return _fail(
@@ -181,6 +186,11 @@ def check_scrub(audit_dir: Path) -> int:
                 f'python skills/repro-forge/scripts/scrub.py --json "{p}" --in-place',
             )
 
+    all_empty = all(
+        isinstance(_load_json(p), list) and len(_load_json(p)) == 0 for p in scrubbed_files
+    )
+    if all_empty:
+        return _pass("scrub", "0 findings — clean pass")
     return _pass("scrub", f"{len(scrubbed_files)} scrubbed finding file(s) passed leak + schema checks")
 
 
@@ -192,6 +202,7 @@ def check_sarif(audit_dir: Path) -> int:
             "no *.sarif file found",
             f'python shared/export_sarif.py --input "{audit_dir}/findings-scrubbed.json" --output "{audit_dir}/report.sarif"',
         )
+    total_results = 0
     for sf in sarif_files:
         data = _load_json(sf)
         if data.get("version") != "2.1.0":
@@ -199,6 +210,11 @@ def check_sarif(audit_dir: Path) -> int:
         runs = data.get("runs")
         if not isinstance(runs, list) or not runs or not isinstance(runs[0].get("tool", {}).get("driver", {}).get("rules"), list):
             return _fail("sarif", f"{sf.name} missing runs[0].tool.driver.rules", "re-run export_sarif.py")
+        results = runs[0].get("results", [])
+        if isinstance(results, list):
+            total_results += len(results)
+    if total_results == 0:
+        return _pass("sarif", f"{len(sarif_files)} valid SARIF 2.1.0 file(s) (0 findings — clean pass)")
     return _pass("sarif", f"{len(sarif_files)} valid SARIF 2.1.0 file(s)")
 
 

@@ -37,8 +37,8 @@
     "category": "command-injection",
     "default_severity": "high",
     "file_globs": ["*.js", "*.ts", "*.mjs", "*.cjs"],
-    "pattern": "(?:child_process|execSync|exec)\\s*\\(",
-    "exclude_guard": "(?:execFile|spawnSync\\s*\\([^,]+,\\s*\\[)",
+    "pattern": "(?:\\bchild_process\\b|\\b(?:execSync|execFile|execFileSync|spawn|spawnSync)\\s*\\(|\\bcp\\s*\\.\\s*exec\\s*\\()",
+    "exclude_guard": "(?:execFile|spawnSync)\\s*\\([^,]+,\\s*\\[",
     "capability_provides": ["rce"],
     "capability_requires": ["authenticated_user"],
     "triage_questions": [

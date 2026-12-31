@@ -40,6 +40,7 @@
     "category": "ssrf",
     "default_severity": "medium",
     "file_globs": ["*.py", "*.js", "*.ts", "*.go"],
+    "exclude_globs": ["*/web/js/*", "web/js/*", "*/frontend/*", "frontend/*", "*/public/js/*", "public/js/*", "*.jsx", "*.tsx"],
     "pattern": "(?:requests\\.(?:get|post|put|request)|httpx\\.(?:get|post|AsyncClient)|urllib\\.request\\.urlopen|fetch|axios\\.(?:get|post))\\s*\\(",
     "exclude_guard": "(?:allowlist|is_safe_url|validate_url|ALLOWED_HOSTS)",
     "capability_provides": ["ssrf_internal"],

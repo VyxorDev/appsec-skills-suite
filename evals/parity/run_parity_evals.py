@@ -58,12 +58,30 @@ def _build_polyglot_workspace(ws: Path) -> None:
         ),
     )
     _write(
+        ws / "web" / "js" / "client.js",
+        (
+            "export function loadData(text, pattern) {\n"
+            "  const m = /foo/.exec(text);\n"
+            "  const m2 = pattern.exec(text);\n"
+            "  fetch('/api/status');\n"
+            "  return [m, m2];\n"
+            "}\n"
+        ),
+    )
+    _write(
+        ws / "src" / "app_test.js",
+        "export function helper(cmd) { return child_process.exec(cmd); }\n",
+    )
+    _write(
         ws / "pkg" / "helper.go",
         (
             "package pkg\n"
+            'import ("io"; "os/exec")\n'
             "// legacy: legacySinkCall(input)\n"
             "func RealHandler(input string) {\n"
             "    legacySinkCall(input)\n"
+            '    exec.Command("sh", "-c", input)\n'
+            "    _, _ = io.ReadAll(nil)\n"
             "}\n"
             "func CommentOnlyHandler() {\n"
             "    // legacySinkCall(ignored)\n"
@@ -133,8 +151,15 @@ def main() -> int:
         assert sr.returncode == 0, f"scan_rules failed: {sr.stdout}{sr.stderr}"
         cands = json.loads(cands_path.read_text(encoding="utf-8"))["candidates"]
         rule_ids = {c["rule_id"] for c in cands}
-        for expected in ("WEB-SQL-001", "WEB-CMD-001", "JS-XSS-001", "JS-POSTMSG-001", "CI-PRT-001", "CI-EXPR-001", "IAC-DOCKER-ROOT-001"):
+        for expected in ("WEB-SQL-001", "WEB-CMD-001", "JS-XSS-001", "JS-POSTMSG-001", "CI-PRT-001", "CI-EXPR-001", "IAC-DOCKER-ROOT-001", "SYS-GO-CMD-001", "SYS-GO-READ-001"):
             assert expected in rule_ids, f"Missing rule {expected!r} in {sorted(rule_ids)}"
+        # Ensure RegExp.exec() and frontend fetch() do NOT false-positive
+        client_hits = [c["rule_id"] for c in cands if c["file"] == "web/js/client.js"]
+        assert "JS-CMD-001" not in client_hits, f"RegExp.exec() falsely triggered JS-CMD-001: {client_hits}"
+        assert "WEB-SSRF-001" not in client_hits, f"Frontend fetch() falsely triggered WEB-SSRF-001: {client_hits}"
+        # Ensure *_test.js is skipped by default
+        assert not any(c["file"] == "src/app_test.js" for c in cands), "src/app_test.js should be skipped by default"
+        assert "systems_go_rust" in plan["selected_rule_packs"], f"Expected systems_go_rust in {plan['selected_rule_packs']}"
         # Ensure multi-line WEB-CMD-001 reports exact start/end span (lines 6-9)
         cmd_hits = [c for c in cands if c["rule_id"] == "WEB-CMD-001"]
         assert len(cmd_hits) == 1 and cmd_hits[0]["line_end"] > cmd_hits[0]["line_start"], (
@@ -310,8 +335,8 @@ def main() -> int:
         )
         assert vh.returncode == 0, vh.stderr
         go_cands = [c for c in json.loads(v_out.read_text(encoding="utf-8"))["candidates"] if c["file"] == "pkg/helper.go"]
-        assert len(go_cands) == 1 and go_cands[0]["line_start"] == 4, f"Unexpected Go candidates: {go_cands}"
-        results.append(("PASS", "variant_helper.py --strip-comments ignored Go comments and caught line 4 call"))
+        assert len(go_cands) == 1 and go_cands[0]["line_start"] == 5, f"Unexpected Go candidates: {go_cands}"
+        results.append(("PASS", "variant_helper.py --strip-comments ignored Go comments and caught line 5 call"))
 
         for status_lbl, msg in results:
             print(f"{status_lbl}: {msg}")

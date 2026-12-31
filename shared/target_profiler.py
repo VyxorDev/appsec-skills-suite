@@ -90,6 +90,8 @@ def _select_rule_packs(archetypes: set[str]) -> list[str]:
         packs.append("js_ts_frontend")
     if archetypes & {"cli-parser", "systems-native"}:
         packs.append("cli_parsers")
+    if "systems-native" in archetypes:
+        packs.append("systems_go_rust")
     if "cicd-iac" in archetypes:
         packs.append("cicd_iac")
     if not packs:

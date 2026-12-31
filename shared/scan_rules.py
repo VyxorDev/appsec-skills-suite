@@ -25,6 +25,19 @@ DEFAULT_EXCLUDED_DIRS = frozenset(
     {".git", "tests", "test", "__tests__", "mocks", "fixtures", "benchmarks", "docs", "vendor", "node_modules"}
 )
 
+DEFAULT_TEST_FILE_GLOBS: tuple[str, ...] = (
+    "*_test.js",
+    "*.test.js",
+    "*.test.jsx",
+    "*.test.ts",
+    "*.test.tsx",
+    "*_test.ts",
+    "*_test.go",
+    "*_test.py",
+    "test_*.py",
+    "*.spec.*",
+)
+
 SYMBOL_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^\s*(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("),
     re.compile(r"^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)\b"),
@@ -44,7 +57,7 @@ def _is_binary(path: Path) -> bool:
         return True
 
 
-def _matches_any_glob(rel_posix: str, globs: list[str]) -> bool:
+def _matches_any_glob(rel_posix: str, globs: list[str] | tuple[str, ...]) -> bool:
     name = rel_posix.rsplit("/", 1)[-1]
     return any(fnmatch.fnmatch(rel_posix, g) or fnmatch.fnmatch(name, g) for g in globs)
 
@@ -122,12 +135,15 @@ def scan_repo(
     rel_files: list[str],
     rules: list[dict[str, Any]],
     known_fps: set[str],
+    include_tests: bool = False,
 ) -> tuple[list[dict[str, Any]], int]:
     candidates: list[dict[str, Any]] = []
     suppressed = 0
     seen_card_keys: set[tuple[str, str, int]] = set()
 
     for rel in rel_files:
+        if not include_tests and _matches_any_glob(rel, DEFAULT_TEST_FILE_GLOBS):
+            continue
         full = (repo / rel).resolve()
         try:
             full.relative_to(repo)
@@ -136,7 +152,12 @@ def scan_repo(
         if not full.is_file() or _is_binary(full):
             continue
 
-        applicable = [r for r in rules if _matches_any_glob(rel, r["file_globs"])]
+        applicable = [
+            r
+            for r in rules
+            if _matches_any_glob(rel, r["file_globs"])
+            and not _matches_any_glob(rel, r.get("exclude_globs", []))
+        ]
         if not applicable:
             continue
 
@@ -322,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scope", help="Optional scope.json from audit-worktree.")
     parser.add_argument("--known", help="Optional known-findings.json for fingerprint suppression.")
     parser.add_argument("--plan", help="Optional audit-plan.json used when --packs auto.")
+    parser.add_argument("--include-tests", action="store_true", help="Include test/spec files skipped by default.")
     parser.add_argument("--out", required=True, help="Output path for candidates JSON.")
     parser.add_argument("--emit-cards", help="Optional path to write triage-cards.json array.")
     parser.add_argument("--emit-findings", help="Optional path to write schema-valid findings JSON array.")
@@ -337,7 +359,14 @@ def main(argv: list[str] | None = None) -> int:
         rel_files = _collect_files(repo, args.scope)
         known_fps = _load_known_fps(args.known)
         rules = _load_rule_packs(args.packs, args.plan)
-        candidates, suppressed = scan_repo(repo, repo_name, rel_files, rules, known_fps)
+        candidates, suppressed = scan_repo(
+            repo,
+            repo_name,
+            rel_files,
+            rules,
+            known_fps,
+            include_tests=bool(args.include_tests),
+        )
     except (OSError, json.JSONDecodeError, ValueError, re.error) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
