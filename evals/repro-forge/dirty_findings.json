@@ -1,0 +1,54 @@
+[
+  {
+    "schema_version": "0.1.0",
+    "id": "BND-0001",
+    "title": "Crash on invalid UTF-8 input in config parser",
+    "skill_source": "boundary-breaker",
+    "category": "parser-edge-case",
+    "severity": "medium",
+    "confidence": "medium",
+    "status": "lead",
+    "target": {
+      "repo": "acme/cli-tools",
+      "commit": "1111111111111111111111111111111111111111",
+      "file": "src/config_parser.py",
+      "line_start": 18,
+      "line_end": 26,
+      "symbol": "parse_config"
+    },
+    "evidence": {
+      "summary": "Unhandled UnicodeDecodeError when reading malformed byte sequence.",
+      "repro_command": "python C:\\Users\\alice\\work\\cli-tools\\parse.py invalid_utf8.bin",
+      "observed_output": "See file:///C:/Users/alice/work/cli-tools/parse.py (token ghp_FAKE0123456789abcdef1234)",
+      "patch_reference": null
+    },
+    "chain_links": [],
+    "scrubbed": false
+  },
+  {
+    "schema_version": "0.1.0",
+    "id": "VAR-0001",
+    "title": "Potential unpatched sibling in src/export_json.py",
+    "skill_source": "patch-variant-hunter",
+    "category": "variant-bug",
+    "severity": "medium",
+    "confidence": "low",
+    "status": "lead",
+    "target": {
+      "repo": "acme/cli-tools",
+      "commit": "2222222222222222222222222222222222222222",
+      "file": "src/export_json.py",
+      "line_start": 10,
+      "line_end": 10,
+      "symbol": "export_json"
+    },
+    "evidence": {
+      "summary": "Missing guard observed on /Users/bob/src/acme/app.py; reported by bob@example.test.",
+      "repro_command": "python /Users/bob/src/acme/app.py --check",
+      "observed_output": "Path check skipped on sibling exporter.",
+      "patch_reference": "2222222222222222222222222222222222222222"
+    },
+    "chain_links": [],
+    "scrubbed": false
+  }
+]

@@ -28,7 +28,7 @@ worktree / diff / target
 | `patch-variant-hunter` | Search codebases for unpatched variants of known fixes | v0.3 (Ready) |
 | `boundary-breaker` | Probe parser, validation, and trust-boundary edge cases | v0.4 (Ready) |
 | `chain-weaver` | Link related leads into multi-step impact chains via capability graph | v0.1 (Ready) |
-| `repro-forge` | Build minimal, reproducible test cases for reported leads | Planned |
+| `repro-forge` | Minimize reproducers, scrub paths/secrets, and draft clean reports | v0.5 (Ready) |
 | `full-hunt` | Orchestrator that runs the skills pipeline end to end | Planned |
 
 ## Repository Layout
@@ -40,13 +40,15 @@ worktree / diff / target
 │   ├── boundary-breaker/      # Corpus and differential parser harness evals
 │   ├── chain-weaver/          # Fixture and automated evals for chain-weaver
 │   ├── patch-variant-hunter/  # Dynamic patch extraction and sibling scan evals
+│   ├── repro-forge/           # Dirty fixtures and scrubber/schema evals
 │   └── schema/                # Smoke-test fixtures for finding-schema.json
 ├── shared/                    # Shared JSON schema and stdlib validator CLI
 ├── skills/
 │   ├── audit-worktree/        # SKILL.md, scripts/prepare_worktree.py, references/
 │   ├── boundary-breaker/      # SKILL.md, scripts/boundary_harness.py, references/
 │   ├── chain-weaver/          # SKILL.md, scripts/chain_graph.py, references/
-│   └── patch-variant-hunter/  # SKILL.md, scripts/variant_helper.py, references/
+│   ├── patch-variant-hunter/  # SKILL.md, scripts/variant_helper.py, references/
+│   └── repro-forge/           # SKILL.md, scripts/scrub.py, references/
 ├── .gitignore
 ├── LICENSE
 └── README.md
@@ -64,6 +66,7 @@ python evals/chain-weaver/run_evals.py
 python evals/audit-worktree/run_evals.py
 python evals/patch-variant-hunter/run_evals.py
 python evals/boundary-breaker/run_evals.py
+python evals/repro-forge/run_evals.py
 ```
 
 `validate_finding.py` accepts either a single finding object or a JSON array of finding objects. Exits `0` on valid input and `1` on invalid input.
