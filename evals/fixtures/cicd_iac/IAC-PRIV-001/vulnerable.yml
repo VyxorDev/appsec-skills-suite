@@ -1,0 +1,4 @@
+services:
+  api:
+    image: app:1
+    privileged: true

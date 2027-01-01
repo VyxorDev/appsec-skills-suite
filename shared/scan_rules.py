@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -47,6 +49,143 @@ SYMBOL_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 CONFIG_EXTENSIONS = frozenset({".yml", ".yaml", ".json", ".tf", ".toml", ".ini", ".cfg"})
+
+RAW_SCAN_RULE_IDS = frozenset({"AGENT-UNI-001"})
+
+SEVERITY_RANK: dict[str, int] = {
+    "info": 0,
+    "low": 1,
+    "medium": 2,
+    "high": 3,
+    "critical": 4,
+}
+
+IGNORE_DIRECTIVE_RE = re.compile(
+    r"appsec-ignore\s*:\s*([A-Za-z0-9_.,\-\s]+?)(?:\s*--\s*reason\s*:\s*(.*))?$",
+    re.IGNORECASE,
+)
+
+HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def compute_fp_v1(rule_id: str, rel_posix: str, line_text: str) -> str:
+    """Compute deterministic SHA-256 fingerprint (fp_v1) for a rule hit."""
+    norm_path = rel_posix.replace("\\", "/")
+    while norm_path.startswith("./"):
+        norm_path = norm_path[2:]
+    normalized_line = " ".join(line_text.strip().split())
+    basis = f"{rule_id}|{norm_path}|{normalized_line}"
+    return "fp_v1:" + hashlib.sha256(basis.encode("utf-8")).hexdigest()
+
+
+def _parse_inline_ignore(line: str) -> tuple[set[str], str] | None:
+    m = IGNORE_DIRECTIVE_RE.search(line)
+    if not m:
+        return None
+    raw_ids = m.group(1)
+    # Strip trailing comment closers (e.g., */, -->) if no -- reason: was present
+    raw_ids = re.sub(r"\s*(?:\*/|-->)\s*$", "", raw_ids).strip()
+    ids = {tok.strip().upper() for tok in raw_ids.split(",") if tok.strip()}
+    if not ids:
+        return None
+    reason = (m.group(2) or "").strip()
+    reason = re.sub(r"\s*(?:\*/|-->)\s*$", "", reason).strip()
+    return ids, reason
+
+
+def _check_inline_suppression(raw_lines: list[str], line_no: int, rule_id: str) -> str | None:
+    """Return suppression reason (possibly empty string) if suppressed on line or preceding line."""
+    target_upper = rule_id.upper()
+    for check_idx in (line_no - 1, line_no - 2):
+        if 0 <= check_idx < len(raw_lines):
+            parsed = _parse_inline_ignore(raw_lines[check_idx])
+            if parsed is None:
+                continue
+            ids, reason = parsed
+            if "ALL" in ids or target_upper in ids:
+                return reason
+    return None
+
+
+def _load_baseline_fps(baseline_path: str | None) -> set[str]:
+    if not baseline_path:
+        return set()
+    data = json.loads(Path(baseline_path).resolve().read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+        raise ValueError("--baseline JSON must be an object with an 'entries' array.")
+    fps: set[str] = set()
+    for entry in data["entries"]:
+        if isinstance(entry, dict) and isinstance(entry.get("fingerprint"), str):
+            fps.add(entry["fingerprint"])
+    return fps
+
+
+def _write_baseline(baseline_path: str, candidates: list[dict[str, Any]]) -> None:
+    entries: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for c in candidates:
+        fp = c.get("fp_v1") or ""
+        if not fp or fp in seen:
+            continue
+        seen.add(fp)
+        entries.append(
+            {
+                "fingerprint": fp,
+                "rule_id": c["rule_id"],
+                "file": c["file"],
+                "line": c["line_start"],
+                "snippet_hash": c.get("snippet_hash", ""),
+            }
+        )
+    entries.sort(key=lambda e: (e["file"], e["rule_id"], e["line"], e["fingerprint"]))
+    payload = {"schema_version": "1.0", "entries": entries}
+    out = Path(baseline_path).resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def _compute_diff_changed_lines(repo: Path, git_ref: str) -> dict[str, set[int]]:
+    if not git_ref or git_ref.startswith("-"):
+        raise ValueError(f"Invalid --diff git ref {git_ref!r}: must be non-empty and not start with '-'.")
+    proc = subprocess.run(
+        ["git", "diff", "-U0", "--no-color", git_ref],
+        cwd=repo,
+        shell=False,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "git diff failed").strip()
+        raise ValueError(f"git diff failed for ref {git_ref!r}: {err}")
+
+    changed: dict[str, set[int]] = {}
+    current_file: str | None = None
+    for line in proc.stdout.splitlines():
+        if line.startswith("+++ "):
+            target = line[4:].strip()
+            if target == "/dev/null":
+                current_file = None
+            else:
+                if target.startswith("b/"):
+                    target = target[2:]
+                if len(target) >= 2 and target[0] == '"' and target[-1] == '"':
+                    target = target[1:-1]
+                current_file = target.replace("\\", "/").lstrip("./")
+                changed.setdefault(current_file, set())
+        elif line.startswith("Binary files "):
+            current_file = None
+        elif line.startswith("@@ ") and current_file is not None:
+            m = HUNK_HEADER_RE.match(line)
+            if not m:
+                continue
+            start_line = int(m.group(1))
+            count = int(m.group(2)) if m.group(2) is not None else 1
+            if count > 0:
+                changed[current_file].update(range(start_line, start_line + count))
+    return changed
 
 
 def _is_binary(path: Path) -> bool:
@@ -129,6 +268,20 @@ def _make_snippet(lines: list[str], line_idx: int, radius: int = 5) -> str:
     return "\n".join(f"{i + 1}: {lines[i]}" for i in range(start, end))
 
 
+def _line_matches_diff(
+    diff_lines: dict[str, set[int]] | None,
+    rel: str,
+    line_start: int,
+    line_end: int,
+) -> bool:
+    if diff_lines is None:
+        return True
+    file_lines = diff_lines.get(rel)
+    if not file_lines:
+        return False
+    return any(ln in file_lines for ln in range(line_start, line_end + 1))
+
+
 def scan_repo(
     repo: Path,
     repo_name: str,
@@ -136,13 +289,33 @@ def scan_repo(
     rules: list[dict[str, Any]],
     known_fps: set[str],
     include_tests: bool = False,
+    baseline_fps: set[str] | None = None,
+    diff_lines: dict[str, set[int]] | None = None,
+    suppressed_out: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     candidates: list[dict[str, Any]] = []
     suppressed = 0
     seen_card_keys: set[tuple[str, str, int]] = set()
+    active_baseline = baseline_fps or set()
+
+    def _record_suppression(rule_id: str, rel: str, line_no: int, stype: str, reason: str) -> None:
+        nonlocal suppressed
+        suppressed += 1
+        if suppressed_out is not None:
+            suppressed_out.append(
+                {
+                    "rule_id": rule_id,
+                    "file": rel,
+                    "line": line_no,
+                    "suppression_type": stype,
+                    "reason": reason,
+                }
+            )
 
     for rel in rel_files:
         if not include_tests and _matches_any_glob(rel, DEFAULT_TEST_FILE_GLOBS):
+            continue
+        if diff_lines is not None and not diff_lines.get(rel):
             continue
         full = (repo / rel).resolve()
         try:
@@ -175,6 +348,17 @@ def scan_repo(
 
         for rule in applicable:
             guard_re = rule["_guard_re"]
+            rule_raw = rule["id"] in RAW_SCAN_RULE_IDS
+            if rule_raw:
+                active_text = raw_text
+                # Ignore a single legitimate UTF-8 BOM at byte offset 0 / line 1 col 1.
+                if rule["id"] == "AGENT-UNI-001" and active_text.startswith("\ufeff"):
+                    active_text = " " + active_text[1:]
+                active_lines = active_text.splitlines()
+            else:
+                active_text = searchable
+                active_lines = search_lines
+
             if rule["id"] == "IAC-DOCKER-ROOT-001":
                 if guard_re is not None and guard_re.search(raw_text) is not None:
                     continue
@@ -182,10 +366,22 @@ def scan_repo(
                 if match is None:
                     continue
                 line_no = raw_text.count("\n", 0, match.start()) + 1
+                if not _line_matches_diff(diff_lines, rel, line_no, line_no):
+                    continue
+                inline_reason = _check_inline_suppression(raw_lines, line_no, rule["id"])
+                if inline_reason is not None:
+                    _record_suppression(rule["id"], rel, line_no, "inline", inline_reason)
+                    continue
+                line_text = raw_lines[line_no - 1] if 0 <= line_no - 1 < len(raw_lines) else ""
+                fp_v1 = compute_fp_v1(rule["id"], rel, line_text)
+                if fp_v1 in active_baseline:
+                    _record_suppression(rule["id"], rel, line_no, "baseline", "matched baseline fp_v1")
+                    continue
                 fp = f"{rel}:{rule['id']}"
                 if fp in known_fps:
-                    suppressed += 1
+                    _record_suppression(rule["id"], rel, line_no, "known", "matched known-findings.json")
                     continue
+                snippet_hash = hashlib.sha256(" ".join(line_text.strip().split()).encode("utf-8")).hexdigest()[:16]
                 candidates.append(
                     {
                         "card_id": f"CARD-{len(candidates) + 1:04d}",
@@ -201,6 +397,8 @@ def scan_repo(
                         "symbol": None,
                         "snippet": _make_snippet(raw_lines, line_no - 1),
                         "fingerprint": fp,
+                        "fp_v1": fp_v1,
+                        "snippet_hash": snippet_hash,
                         "capability_provides": list(rule.get("capability_provides", [])),
                         "capability_requires": list(rule.get("capability_requires", [])),
                         "triage_questions": list(rule.get("triage_questions", [])),
@@ -210,25 +408,37 @@ def scan_repo(
                 continue
 
             if rule.get("multiline"):
-                for match in rule["_re"].finditer(searchable):
-                    line_start = searchable.count("\n", 0, match.start()) + 1
+                for match in rule["_re"].finditer(active_text):
+                    line_start = active_text.count("\n", 0, match.start()) + 1
                     end_pos = max(match.start(), match.end() - 1)
-                    line_end = max(line_start, searchable.count("\n", 0, end_pos) + 1)
+                    line_end = max(line_start, active_text.count("\n", 0, end_pos) + 1)
+                    if not _line_matches_diff(diff_lines, rel, line_start, line_end):
+                        continue
                     if guard_re is not None:
                         win_start = max(0, line_start - 13)
-                        win_end = min(len(search_lines), line_end + 12)
-                        window_text = "\n".join(search_lines[win_start:win_end])
+                        win_end = min(len(active_lines), line_end + 12)
+                        window_text = "\n".join(active_lines[win_start:win_end])
                         if guard_re.search(window_text) is not None:
                             continue
                     dedup_key = (rule["id"], rel, line_start)
                     if dedup_key in seen_card_keys:
                         continue
                     seen_card_keys.add(dedup_key)
+                    inline_reason = _check_inline_suppression(raw_lines, line_start, rule["id"])
+                    if inline_reason is not None:
+                        _record_suppression(rule["id"], rel, line_start, "inline", inline_reason)
+                        continue
+                    line_text = raw_lines[line_start - 1] if 0 <= line_start - 1 < len(raw_lines) else ""
+                    fp_v1 = compute_fp_v1(rule["id"], rel, line_text)
+                    if fp_v1 in active_baseline:
+                        _record_suppression(rule["id"], rel, line_start, "baseline", "matched baseline fp_v1")
+                        continue
                     symbol = _find_symbol(raw_lines, line_start - 1) if not is_config else None
                     fp = f"{rel}:{rule['id']}:{symbol or line_start}"
                     if fp in known_fps:
-                        suppressed += 1
+                        _record_suppression(rule["id"], rel, line_start, "known", "matched known-findings.json")
                         continue
+                    snippet_hash = hashlib.sha256(" ".join(line_text.strip().split()).encode("utf-8")).hexdigest()[:16]
                     candidates.append(
                         {
                             "card_id": f"CARD-{len(candidates) + 1:04d}",
@@ -244,6 +454,8 @@ def scan_repo(
                             "symbol": symbol,
                             "snippet": _make_snippet(raw_lines, line_start - 1),
                             "fingerprint": fp,
+                            "fp_v1": fp_v1,
+                            "snippet_hash": snippet_hash,
                             "capability_provides": list(rule.get("capability_provides", [])),
                             "capability_requires": list(rule.get("capability_requires", [])),
                             "triage_questions": list(rule.get("triage_questions", [])),
@@ -252,28 +464,42 @@ def scan_repo(
                     )
                 continue
 
-            for idx, sline in enumerate(search_lines):
+            for idx, sline in enumerate(active_lines):
+                line_no = idx + 1
+                if not _line_matches_diff(diff_lines, rel, line_no, line_no):
+                    continue
                 if rule["_re"].search(sline) is None:
                     continue
                 if guard_re is not None:
                     win_start = max(0, idx - 12)
-                    win_end = min(len(search_lines), idx + 13)
-                    window_text = "\n".join(search_lines[win_start:win_end])
+                    win_end = min(len(active_lines), idx + 13)
+                    window_text = "\n".join(active_lines[win_start:win_end])
                     if guard_re.search(window_text) is not None:
                         continue
 
-                line_no = idx + 1
                 dedup_key = (rule["id"], rel, line_no)
                 if dedup_key in seen_card_keys:
                     continue
                 seen_card_keys.add(dedup_key)
 
+                inline_reason = _check_inline_suppression(raw_lines, line_no, rule["id"])
+                if inline_reason is not None:
+                    _record_suppression(rule["id"], rel, line_no, "inline", inline_reason)
+                    continue
+
+                line_text = raw_lines[idx] if 0 <= idx < len(raw_lines) else ""
+                fp_v1 = compute_fp_v1(rule["id"], rel, line_text)
+                if fp_v1 in active_baseline:
+                    _record_suppression(rule["id"], rel, line_no, "baseline", "matched baseline fp_v1")
+                    continue
+
                 symbol = _find_symbol(raw_lines, idx) if not is_config else None
                 fp = f"{rel}:{rule['id']}:{symbol or line_no}"
                 if fp in known_fps:
-                    suppressed += 1
+                    _record_suppression(rule["id"], rel, line_no, "known", "matched known-findings.json")
                     continue
 
+                snippet_hash = hashlib.sha256(" ".join(line_text.strip().split()).encode("utf-8")).hexdigest()[:16]
                 candidates.append(
                     {
                         "card_id": f"CARD-{len(candidates) + 1:04d}",
@@ -289,6 +515,8 @@ def scan_repo(
                         "symbol": symbol,
                         "snippet": _make_snippet(raw_lines, idx),
                         "fingerprint": fp,
+                        "fp_v1": fp_v1,
+                        "snippet_hash": snippet_hash,
                         "capability_provides": list(rule.get("capability_provides", [])),
                         "capability_requires": list(rule.get("capability_requires", [])),
                         "triage_questions": list(rule.get("triage_questions", [])),
@@ -342,6 +570,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--packs", default="auto", help="Comma-separated rule packs or 'auto'.")
     parser.add_argument("--scope", help="Optional scope.json from audit-worktree.")
     parser.add_argument("--known", help="Optional known-findings.json for fingerprint suppression.")
+    parser.add_argument("--baseline", help="Optional baseline JSON path (fp_v1) to suppress existing findings.")
+    parser.add_argument("--write-baseline", help="Optional path to write a versioned baseline JSON from active findings.")
+    parser.add_argument("--diff", dest="diff_ref", help="Optional git ref (e.g. origin/main, HEAD~1) to scan only changed lines.")
+    parser.add_argument(
+        "--fail-on",
+        default="none",
+        choices=("none", "low", "medium", "high", "critical"),
+        help="Exit 2 if any active finding has severity >= threshold (default: none).",
+    )
     parser.add_argument("--plan", help="Optional audit-plan.json used when --packs auto.")
     parser.add_argument("--include-tests", action="store_true", help="Include test/spec files skipped by default.")
     parser.add_argument("--out", required=True, help="Output path for candidates JSON.")
@@ -355,9 +592,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: repo directory not found: {repo}", file=sys.stderr)
         return 1
 
+    suppressed_list: list[dict[str, Any]] = []
     try:
         rel_files = _collect_files(repo, args.scope)
         known_fps = _load_known_fps(args.known)
+        baseline_fps = _load_baseline_fps(args.baseline)
+        diff_lines = _compute_diff_changed_lines(repo, args.diff_ref) if args.diff_ref is not None else None
         rules = _load_rule_packs(args.packs, args.plan)
         candidates, suppressed = scan_repo(
             repo,
@@ -366,7 +606,12 @@ def main(argv: list[str] | None = None) -> int:
             rules,
             known_fps,
             include_tests=bool(args.include_tests),
+            baseline_fps=baseline_fps,
+            diff_lines=diff_lines,
+            suppressed_out=suppressed_list,
         )
+        if args.write_baseline:
+            _write_baseline(args.write_baseline, candidates)
     except (OSError, json.JSONDecodeError, ValueError, re.error) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -378,6 +623,7 @@ def main(argv: list[str] | None = None) -> int:
         "files_scanned": len(rel_files),
         "rules_loaded": len(rules),
         "suppressed_count": suppressed,
+        "suppressed": suppressed_list,
         "candidate_count": len(candidates),
         "candidates": candidates,
     }
@@ -401,6 +647,11 @@ def main(argv: list[str] | None = None) -> int:
         f"SCANNED: files={len(rel_files)} rules={len(rules)} "
         f"candidates={len(candidates)} suppressed={suppressed} out={out_path}"
     )
+
+    if args.fail_on != "none":
+        threshold = SEVERITY_RANK[args.fail_on]
+        if any(SEVERITY_RANK.get(str(c.get("severity", "info")), 0) >= threshold for c in candidates):
+            return 2
     return 0
 
 

@@ -20,6 +20,9 @@ SUITES: tuple[tuple[str, list[str]], ...] = (
     ("chain-weaver", [sys.executable, "evals/chain-weaver/run_evals.py"]),
     ("repro-forge", [sys.executable, "evals/repro-forge/run_evals.py"]),
     ("small-model-parity", [sys.executable, "evals/parity/run_parity_evals.py"]),
+    ("rule-regression-matrix", [sys.executable, "evals/regression/run_evals.py"]),
+    ("baseline-and-diff", [sys.executable, "evals/baseline-diff/run_evals.py"]),
+    ("mcp-server-stdio", [sys.executable, "evals/mcp/run_evals.py"]),
     ("standalone-install", [sys.executable, "evals/standalone/run_evals.py"]),
     ("e2e-pipeline", [sys.executable, "evals/e2e/run_pipeline_eval.py"]),
 )

@@ -94,6 +94,8 @@ def _select_rule_packs(archetypes: set[str]) -> list[str]:
         packs.append("systems_go_rust")
     if "cicd-iac" in archetypes:
         packs.append("cicd_iac")
+    if "agent-supply-chain" in archetypes:
+        packs.append("agent_supply_chain")
     if not packs:
         packs.extend(["web_api", "cli_parsers"])
     return sorted(dict.fromkeys(packs))
@@ -188,8 +190,29 @@ def _ordered_commands(
     return cmds
 
 
+AGENT_MARKER_FILES = frozenset(
+    {"skill.md", "agents.md", "claude.md", ".cursorrules", "mcp.json", ".mcp.json"}
+)
+
+
+def _is_agent_supply_chain_marker(rel: str) -> bool:
+    low = rel.lower()
+    name = low.rsplit("/", 1)[-1]
+    if name in AGENT_MARKER_FILES:
+        return True
+    if low.startswith("skills/") or "/skills/" in low:
+        return True
+    if low.startswith(".github/workflows/"):
+        return True
+    return False
+
+
 def profile_target(repo: Path, scope_path: str | None, url: str | None, out_dir_label: str) -> dict[str, Any]:
     rel_files = _collect_files(repo, scope_path)
+    # Exclude evals/fixtures/ from self-triggering unless explicitly targeted
+    repo_posix = repo.as_posix().lower()
+    if "evals/fixtures" not in repo_posix:
+        rel_files = [r for r in rel_files if not r.lower().startswith("evals/fixtures/")]
     archetypes: set[str] = set()
     frameworks: set[str] = set()
     entry_points: list[dict[str, str]] = []
@@ -201,6 +224,8 @@ def profile_target(repo: Path, scope_path: str | None, url: str | None, out_dir_
             archetypes.add("systems-native")
         if low.startswith(".github/workflows/") or low.endswith(".tf") or "dockerfile" in low or "docker-compose" in low:
             archetypes.add("cicd-iac")
+        if _is_agent_supply_chain_marker(rel):
+            archetypes.add("agent-supply-chain")
         if suffix in {".graphql", ".gql"}:
             archetypes.add("api-spec")
             frameworks.add("graphql")
