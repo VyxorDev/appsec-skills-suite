@@ -1,0 +1,38 @@
+name: Bug Report
+description: Report a crash, wrong exit code, or broken CLI/MCP behavior.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: os
+    attributes:
+      label: OS
+      placeholder: Windows 11 / Ubuntu 24.04 / macOS 15
+    validations:
+      required: true
+  - type: input
+    id: python_version
+    attributes:
+      label: Python version
+      placeholder: 3.12.10
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command run
+      placeholder: appsec doctor
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Error output / stderr
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Extra context
+      description: Install mode (repo checkout vs pip install), PYTHONUTF8 value, or repro steps.

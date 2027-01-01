@@ -1,98 +1,141 @@
 # appsec-skills-suite
 
+Offline, zero-dependency Python 3.11+ toolkit for static AppSec checks, Python AST taint analysis, AI/MCP supply-chain audits, CycloneDX 1.7 BOMs, and a read-only stdio MCP server.
+
 [![CI](https://github.com/VyxorDev/appsec-skills-suite/actions/workflows/ci.yml/badge.svg)](https://github.com/VyxorDev/appsec-skills-suite/actions/workflows/ci.yml)
+[![Dogfood AppSec Action](https://github.com/VyxorDev/appsec-skills-suite/actions/workflows/dogfood-action.yml/badge.svg)](https://github.com/VyxorDev/appsec-skills-suite/actions/workflows/dogfood-action.yml)
+[![Release](https://img.shields.io/github/v/release/VyxorDev/appsec-skills-suite)](https://github.com/VyxorDev/appsec-skills-suite/releases/latest)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB)](https://www.python.org/downloads/)
+[![Dependencies](https://img.shields.io/badge/dependencies-0-2ea44f)](pyproject.toml)
+[![License](https://img.shields.io/github/license/VyxorDev/appsec-skills-suite)](LICENSE)
 
-Zero-dependency, cross-agent coding-agent skills suite for defensive AppSec auditing, incomplete-fix variant hunting, parser boundary QA, passive web/API posture checks, exploit-chain verification, and sanitized reporting.
+## Why this exists
 
-Every skill conforms to the AAIF Agent Skills Open Standard (`agentskills.io`) and exchanges records through [`shared/finding-schema.json`](shared/finding-schema.json), exportable to **OASIS SARIF 2.1.0**.
+Most AppSec scanners pull in heavy runtimes, Docker images, or hosted API keys, and still miss AI coding-agent risks like MCP tool poisoning, `.claude`/`.cursor` repo-open hooks, and slopsquatted dependencies. This repo keeps the rule scanners, AST taint pass, BOM generators, and MCP server in pure Python 3.11+ stdlib so everything runs offline in CI, `pre-commit`, or any local coding client.
 
-## Pipeline Architecture (v2.0)
+## Quickstart
+
+Zero-install from a checkout:
+
+```bash
+python appsec.py doctor
+python appsec.py posture --repo .
+python appsec.py taint --repo . --fail-on high
+```
+
+Or install the `appsec` and `appsec-mcp` console scripts (`dependencies = []`):
+
+```bash
+pip install .
+appsec doctor
+appsec scan --repo . --out .tmp/scan.json --fail-on high
+appsec taint --repo . --fail-on high
+appsec posture --repo .
+```
+
+Actual output from this repo:
+
+```text
+$ python appsec.py doctor
+DOCTOR: status=ok version=2.6.0 python=3.12.10 mode=repo-checkout packs=7 rules=38 schema_ok=True modules=25/25
+
+$ python appsec.py posture --repo .
+POSTURE: score=100/100 checks_passed=6/6
+```
+
+## How it fits together
 
 ```mermaid
 flowchart LR
-    S0["Stage 0: audit-worktree + target_profiler"] --> S1A["1A: scan_rules / patch-variant-hunter"]
-    S0 --> S1B["1B: boundary-breaker"]
-    S0 --> S1C["1C: surface-probe"]
-    S1A --> Q["Stage 2: triage_queue (1-card loop)"]
-    S1B --> Q
-    S1C --> Q
-    Q --> S3["Stage 3: chain-weaver"]
-    S3 --> S4["Stage 4: repro-forge + check_gates"]
-    S4 --> SARIF["Stage 5: SARIF 2.1.0"]
+    subgraph Entrypoints
+        CLI["appsec CLI"]
+        GHA["GitHub Action"]
+        PC["pre-commit"]
+        MCP["stdio MCP Server"]
+        SK["AAIF Skills"]
+    end
+
+    subgraph Engines
+        SAST["SAST and AST Taint"]
+        AI["AI and MCP Supply-Chain"]
+        SEC["Secrets, Workflows, IaC, API"]
+        BOM["CycloneDX 1.7 and SLSA v1"]
+    end
+
+    subgraph Outputs
+        SARIF["SARIF 2.1.0"]
+        JSON["JSON / VEX / BOM"]
+        TM["Threat Model MD"]
+    end
+
+    CLI --> SAST
+    CLI --> AI
+    CLI --> SEC
+    CLI --> BOM
+    GHA --> SAST
+    PC --> SAST
+    PC --> SEC
+    MCP --> SAST
+    MCP --> AI
+    SK --> SAST
+    SAST --> SARIF
+    AI --> JSON
+    SEC --> SARIF
+    BOM --> JSON
+    SAST --> TM
 ```
 
-## Small-Model Parity Architecture
+## What it checks
 
-v2.0 offloads discovery, comment stripping, rule matching, state management, typo checking, and stage gating into deterministic Python scripts so smaller, faster, or local models stay consistent:
-
-- **`shared/target_profiler.py`**: detects archetypes (`python-web`, `js-ts-web`, `api-spec`, `cli-parser`, `systems-native`, `cicd-iac`), selects rule packs, and emits exact `ordered_commands`.
-- **`shared/scan_rules.py` + `shared/rule_packs/`**: scans Python, JS/TS, Go/Rust/C/Java, GitHub Actions, and Dockerfiles with stdlib comment stripping.
-- **`shared/triage_queue.py`**: serves **one card at a time** with binary YES/NO questions, rejects vague reasons (`< 15` chars), validates canonical capability tags with `difflib` suggestions, updates `known-findings.json` on `FALSE_POSITIVE`, and supports pause/resume + `ESCALATE_TO_LARGE_MODEL`.
-- **`shared/check_gates.py`**: mechanically blocks advancing past `prep`, `scan`, `triage`, `chain`, `scrub`, or `sarif` until artifacts, leak checks, and schemas pass.
-
-### Honest Limits
-Deterministic offloading eliminates flag guessing, missed stages, malformed schemas, and comment-based noise. Deep multi-file data-flow reasoning, subtle business-logic flaws, and complex authorization models still benefit from marking ambiguous cards `ESCALATE_TO_LARGE_MODEL` for review by a larger model or human engineer.
-
-## Components
-
-| Component | Role | Status |
+| Area | Modules | Verified numbers |
 | --- | --- | --- |
-| `shared/finding-schema.json` | Unified JSON Schema (additive v0.2.0, v0.1.0 compatible) | v2.0.0 Ready |
-| `shared/target_profiler.py` | Archetype detector, entry-point inventory, exact command planner | v2.0.0 Ready |
-| `shared/scan_rules.py` | Multi-stack rule scanner with `comment_stripper.py` | v2.0.0 Ready |
-| `shared/triage_queue.py` | 1-card micro-triage queue, resumable state, and escalation packet | v2.0.0 Ready |
-| `shared/check_gates.py` | Mechanical stage-gate enforcer | v2.0.0 Ready |
-| `shared/validate_skill.py` | AAIF `SKILL.md` frontmatter and reference-path linter | v2.0.0 Ready |
-| `shared/export_sarif.py` | Schema-gated OASIS SARIF 2.1.0 exporter | v2.0.0 Ready |
-| `audit-worktree` | Isolated worktree, rule stripping, hidden-Unicode scan, `scope.json` | v2.0.0 Ready |
-| `patch-variant-hunter` | Patch diffing, Python AST ordering, cross-language `--strip-comments` | v2.0.0 Ready |
-| `boundary-breaker` | Deterministic text/binary/path corpus and bounded differential QA | v2.0.0 Ready |
-| `surface-probe` | Passive HTTP posture check (`--authorized` lock) & OpenAPI auditor | v2.0.0 Ready |
-| `chain-weaver` | Capability-graph chaining, gadgets, `--strict-and`, `--strict-tags` | v2.0.0 Ready |
-| `repro-forge` | Delta-minimization, privacy scrubber, and disclosure templates | v2.0.0 Ready |
-| `full-hunt` | Orchestrator supporting `--mode small` and `--mode standard` | v2.0.0 Ready |
+| SAST & AST taint | `scan_rules.py`, `ast_taint.py`, `comment_stripper.py` | 38 rules in 7 packs; 100.0% Recall/Precision on paired fixtures |
+| AI & MCP supply-chain | `audit_agent_configs.py`, `mcp_audit.py`, `check_deps.py` | 18 read-only MCP tools; OWASP MCP03 pinning & slopsquat checks |
+| Secrets & CI/CD | `scan_secrets.py`, `audit_workflows.py` | Redacted signature + entropy scan; GHA SHA-pin & pwn-request checks |
+| API & IaC | `audit_api_contracts.py`, `audit_iac.py` | OpenAPI 3.x, GraphQL SDL, Dockerfile, Compose, K8s, Terraform |
+| BOM & provenance | `generate_aibom.py`, `generate_cbom.py`, `generate_provenance.py` | CycloneDX 1.7 AI/ML-BOM, CBOM/PQC, SLSA v1.0, VEX |
+| Governance & autofix | `audit_repo_posture.py`, `audit_licenses.py`, `autofix.py`, `policy_loader.py` | 0–100 repo posture score; dry-run-by-default patch proposals |
 
-## Installation
+<details>
+<summary>Full CLI reference (25 subcommands)</summary>
 
-**Default (AAIF / per-skill standalone):** Each `skills/<skill-name>/` vendors its own `scripts/_shared/` helpers (zero runtime downloads) and works completely standalone without root `shared/`.
+| Subcommand | Module (`shared/`) | Category | Purpose |
+| --- | --- | --- | --- |
+| `scan` | `scan_rules.py` | SAST & PR Guard | Multi-stack rule scanner with baseline, diff, PR-guard, and policy support |
+| `taint` | `ast_taint.py` | Deep SAST | Python AST intra-procedural source-to-sink taint analyzer |
+| `secrets` | `scan_secrets.py` | Secrets | Signature + Shannon entropy secrets scanner with strict redaction |
+| `ide-audit` | `audit_agent_configs.py` | AI Supply Chain | Zero-click IDE and coding-agent config backdoor scanner |
+| `mcp-audit` | `mcp_audit.py` | AI Supply Chain | OWASP MCP03 tool poisoning and SHA-256 pinning auditor |
+| `mcp-serve` | `mcp_server.py` | MCP Server | Strict stdio JSON-RPC 2.0 MCP server (zero extra stdout output) |
+| `deps` | `check_deps.py` | Supply Chain | Slopsquatting, typosquatting, `binding.gyp`, and lifecycle-hook checker |
+| `workflows` | `audit_workflows.py` | CI/CD | Deep GitHub Actions supply-chain and pwn-request auditor |
+| `api-audit` | `audit_api_contracts.py` | API Security | OpenAPI 3.x and GraphQL SDL contract linter |
+| `iac-audit` | `audit_iac.py` | Infrastructure | Dockerfile, Compose, Kubernetes, and Terraform auditor |
+| `aibom` | `generate_aibom.py` | BOM / Compliance | CycloneDX 1.7 AI/ML-BOM generator |
+| `cbom` | `generate_cbom.py` | BOM / Compliance | CycloneDX 1.7 CBOM and post-quantum readiness scanner |
+| `provenance` | `generate_provenance.py` | BOM / Compliance | Provenance and VEX document generator (pass-through) |
+| `posture` | `audit_repo_posture.py` | Governance | OpenSSF-inspired 0–100 repository security posture scorer |
+| `licenses` | `audit_licenses.py` | Governance | SPDX license inventory and copyleft policy scanner |
+| `autofix` | `autofix.py` | Remediation | Dry-run-by-default safe patch proposer |
+| `threat-model` | `generate_threat_model.py` | Synthesis | Unified attack-surface and STRIDE/ASI threat model dossier |
+| `profile` | `target_profiler.py` | Pipeline | Stack/archetype profiler and deterministic command planner |
+| `triage` | `triage_queue.py` | Pipeline | 1-card small-model micro-triage queue with resumable state |
+| `gates` | `check_gates.py` | Pipeline | Mechanical pipeline stage-gate enforcer |
+| `sarif` | `export_sarif.py` | Reporting | Schema-gated OASIS SARIF 2.1.0 exporter |
+| `validate-finding` | `validate_finding.py` | Validation | Finding JSON Draft 2020-12 schema validator |
+| `validate-skill` | `validate_skill.py` | Validation | AAIF `SKILL.md` frontmatter and reference-path linter |
+| `policy-check` | `policy_loader.py` | Governance | Validate `.appsec.toml` policy file and print normalized summary |
+| `strip-comments` | `comment_stripper.py` | Utility | Line-preserving comment stripper on a target file or stdin |
 
-```bash
-npx skills add VyxorDev/appsec-skills-suite
-```
+Pass `--help` after any subcommand (for example `appsec scan --help`) to see its native flags. Built-in meta commands: `--version`, `list [--json]`, and `doctor [--json]`.
 
-Or copy `skills/<skill-name>/` into:
-- **Antigravity**: `~/.gemini/config/skills/`
-- **Claude Code**: `~/.claude/skills/`
-- **Gemini CLI**: `~/.gemini/skills/`
-- **Cursor**: `.cursor/skills/`
+</details>
 
-**Optional all-in-one bundle:** If you prefer a single combined folder, install `dist/appsec-suite-bundle/` (rebuilt via `python scripts/build_bundle.py`).
+## Integrations
 
-Requires **Python 3.11+** and `git`. Zero external `pip` dependencies.
+### GitHub Actions (SARIF 2.1.0)
 
-## Quickstart (`v2.6.0` Unified CLI)
-
-```bash
-# Editable install (zero runtime dependencies, Python 3.11+)
-pip install -e .
-
-# Inspect all 25 engine modules & environment health
-appsec list
-appsec doctor
-
-# Run scanners from anywhere
-appsec scan --repo . --fail-on high
-appsec secrets --repo . --fail-on high
-appsec posture --repo .
-
-# Start stdio JSON-RPC 2.0 MCP server (also available as `appsec mcp-serve`)
-appsec-mcp
-
-# Run all 30 automated eval suites (AAIF, schema/SARIF, 7 skills, CLI, E2E pipeline)
-python run_all_evals.py
-```
-
-## GitHub Actions (SARIF 2.1.0)
+Uses the composite [action.yml](action.yml) and uploads SARIF to GitHub Code Scanning:
 
 ```yaml
 permissions:
@@ -107,11 +150,9 @@ jobs:
         with:
           fetch-depth: 0
       - id: appsec
-        uses: VyxorDev/appsec-skills-suite@v2.2.0
+        uses: VyxorDev/appsec-skills-suite@v2.6.0
         with:
           target: .
-          baseline: .appsec-baseline.json   # optional
-          diff-ref: origin/main            # optional PR scoping
           fail-on: high
           sarif-output: appsec-results.sarif
       - if: always()
@@ -120,144 +161,76 @@ jobs:
           sarif_file: ${{ steps.appsec.outputs.sarif-path }}
 ```
 
-## Inline Suppressions, Baselines & Git Diff Mode
+### pre-commit
 
-```bash
-# Inline directive on finding line or immediately preceding line
-# appsec-ignore: WEB-SQL-001 -- reason: parameterized wrapper verified
-# appsec-ignore: WEB-SQL-001, WEB-CMD-001 -- reason: reviewed
-# appsec-ignore: ALL -- reason: generated fixture
+Defined in [.pre-commit-hooks.yaml](.pre-commit-hooks.yaml):
 
-# Snapshot current findings to a deterministic fp_v1 baseline
-python shared/scan_rules.py --repo . --packs auto --write-baseline .appsec-baseline.json --out out.json
-
-# Fail only on net-new high/critical findings in changed lines
-python shared/scan_rules.py --repo . --packs auto --baseline .appsec-baseline.json --diff origin/main --fail-on high --out out.json
+```yaml
+repos:
+  - repo: https://github.com/VyxorDev/appsec-skills-suite
+    rev: v2.6.0
+    hooks:
+      - id: appsec-staged-scan
+      - id: appsec-secrets
+      - id: appsec-agent-configs
+      - id: appsec-mcp-audit
+      - id: appsec-dep-check
 ```
 
-All suppressed hits are preserved in the JSON `suppressed` audit list (`rule_id`, `file`, `line`, `suppression_type`, `reason`) and counted in `suppressed_count`.
+### MCP client config
 
-## MCP Server (`stdio`, Zero Dependencies)
-
-Add to your Antigravity, Claude Code, or Cursor MCP configuration:
+Register the read-only stdio server in Claude Code, Cursor, or Antigravity (`appsec-mcp` if installed via `pip install .`, or point `python` directly at `shared/mcp_server.py`):
 
 ```json
 {
   "mcpServers": {
     "appsec-skills-suite": {
-      "command": "python",
-      "args": ["/path/to/appsec-skills-suite/shared/mcp_server.py"]
+      "command": "appsec-mcp",
+      "args": [],
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONUNBUFFERED": "1"
+      }
     }
   }
 }
 ```
 
-Exposes `list_skills`, `get_skill_playbook`, `scan_snippet`, `scan_directory`, `validate_finding`, and `audit_mcp_tools` over newline-delimited UTF-8 JSON-RPC 2.0 with strict `stdout` isolation.
+### Standalone AAIF skills
 
-## Offline MCP Tool Poisoning & Rug-Pull Pinning (`shared/mcp_audit.py`)
-
-```bash
-# Audit MCP client config and static tools/list export offline (OWASP MCP03)
-python shared/mcp_audit.py --config mcp.json --tools-json tools.json --fail-on high --out mcp-audit.json
-
-# Pin complete normalized tool definitions (including inputSchema/outputSchema/annotations)
-python shared/mcp_audit.py --tools-json tools.json --write-pins .appsec-mcp-pins.json
-
-# Verify against pins (catches silent rug-pulls and unpinned additions)
-python shared/mcp_audit.py --tools-json tools.json --verify-pins .appsec-mcp-pins.json --fail-on high
-```
-
-## AI Rules-File & Test-Tampering PR Guard (`--pr-guard`, `--staged`)
+Each folder under `skills/` vendors its own `scripts/_shared/` copy and runs without the rest of the repo:
 
 ```bash
-# Check PR diff for steering-file edits, reason-less appsec-ignore, and deleted/skipped tests
-python shared/scan_rules.py --repo . --packs auto --pr-guard origin/main --fail-on high --out pr-guard.json
-
-# Pre-commit mode against staged changes
-python shared/scan_rules.py --repo . --packs auto --staged --pr-guard HEAD --fail-on high --out staged.json
+npx skills add VyxorDev/appsec-skills-suite
 ```
 
-## Slopsquatting Dependency Checker (`shared/check_deps.py`)
+### Policy and self-integrity
+
+Copy [.appsec.toml.example](.appsec.toml.example) to `.appsec.toml` for org exclusions, severity overrides, license deny lists, and custom regex rules, then validate it with `appsec policy-check --policy .appsec.toml`.
+
+Verify the tracked SHA-256 manifest ([SHA256SUMS](SHA256SUMS)):
 
 ```bash
-# Offline-by-default check (zero network calls)
-python shared/check_deps.py --repo . --fail-on high --out deps.json
-
-# Opt-in live PyPI/npm 404 check (5s timeout per package)
-python shared/check_deps.py --repo . --verify-registries --fail-on critical --out deps-live.json
-```
-
-## `pre-commit` Integration
-
-```yaml
-repos:
-  - repo: https://github.com/VyxorDev/appsec-skills-suite
-    rev: v2.3.0
-    hooks:
-      - id: appsec-staged-scan
-      - id: appsec-mcp-audit
-      - id: appsec-dep-check
-```
-
-## Deep AppSec Platform (`v2.4.0`, Zero External Dependencies)
-
-```bash
-# Python AST intra-procedural taint analysis (web, CLI/env, and LLM sources)
-python shared/ast_taint.py --repo . --out .tmp/taint.json --fail-on high
-
-# CycloneDX 1.7 CBOM & Post-Quantum Cryptography readiness inventory
-python shared/generate_cbom.py --repo . --deterministic --out .tmp/cbom.cdx.json --findings-out .tmp/cbom-findings.json
-
-# OpenAPI 3.x & GraphQL SDL contract security linter
-python shared/audit_api_contracts.py --repo . --out .tmp/api.json --fail-on high
-
-# Dockerfile, Docker Compose, Kubernetes & Terraform IaC auditor
-python shared/audit_iac.py --repo . --out .tmp/iac.json --fail-on high
-
-# SLSA v1.0 / in-toto provenance & CycloneDX 1.7 VEX
-python shared/generate_provenance.py provenance --artifact dist/appsec-suite-bundle --out .tmp/prov.intoto.json --builder-id https://github.com/actions/runner
-python shared/generate_provenance.py vex --scan-json .tmp/scan.json --out .tmp/vex.cdx.json --product-name appsec-skills-suite --deterministic
-
-# Offline repo security posture (0-100) & SPDX license/copyleft scanner
-python shared/audit_repo_posture.py --repo . --out .tmp/posture.json
-python shared/audit_licenses.py --repo . --deny AGPL-3.0-only --out .tmp/licenses.json
-
-# Deterministic dry-run safe auto-remediation (pass --apply to write in place)
-python shared/autofix.py --repo . --out-patch .tmp/fixes.patch --out-json .tmp/fixes.json
-
-# Unified attack-surface & threat-model dossier (Markdown + JSON + Mermaid)
-python shared/generate_threat_model.py --repo . --out-md .tmp/threat-model.md --out-json .tmp/threat-model.json
-```
-
-## Enterprise Complete Additions (`v2.5.0`)
-
-```bash
-# Policy-as-Code (.appsec.toml) & rich multi-run SARIF 2.1.0
-python shared/scan_rules.py --repo . --policy .appsec.toml --out .tmp/scan.json --emit-findings .tmp/findings.json
-python shared/export_sarif.py --input .tmp/findings.json --output .tmp/report.sarif --category appsec-suite
-
-# Zero-click AI IDE / repo-open backdoor scanner
-python shared/audit_agent_configs.py --repo . --fail-on high --out .tmp/ide.json
-
-# Context-aware secrets + Shannon entropy scanner (strictly redacted)
-python shared/scan_secrets.py --repo . --staged --fail-on high --out .tmp/secrets.json
-
-# Deterministic CycloneDX 1.7 AI/ML-BOM
-python shared/generate_aibom.py --repo . --deterministic --out .tmp/aibom.cdx.json
-
-# Deep GitHub Actions supply-chain & pwn-request auditor
-python shared/audit_workflows.py --repo . --fail-on high --out .tmp/workflows.json
-
-# Cryptographic self-integrity manifest (SHA256SUMS)
-python scripts/build_checksums.py --write
 python scripts/build_checksums.py --verify
 ```
 
-## Scope & Non-Goals
+## Scope and limitations
 
-- Strictly for **defensive engineering, QA, and authorized security auditing**.
-- Does **not** generate exploit payloads, brute-force tooling, or weaponized attack scripts.
-- Remote HTTP checks in `surface-probe` refuse non-loopback hosts unless `--authorized` is passed.
+- `ast_taint.py` is intra-procedural. It tracks taint inside each function or module, not across separate functions or files.
+- Scans are offline and static by default. They do not run exploits or contact package registries unless you explicitly pass `--verify-registries` to `appsec deps`.
+- Regex rules are tuned for low false positives. Pair them with code review for authorization and business-logic bugs.
+
+## Development and verification
+
+```bash
+python run_all_evals.py                # 30/30 eval suites
+python evals/regression/run_evals.py   # 38/38 paired vulnerable/patched rules
+python scripts/sync_shared.py --check  # vendored skill copies match shared/
+python scripts/build_bundle.py --check # dist/appsec-suite-bundle matches source
+python scripts/build_checksums.py --verify
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for adding rules or changing `shared/`. Report vulnerabilities via [SECURITY.md](SECURITY.md).
 
 ## License
 
