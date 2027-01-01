@@ -11,7 +11,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 INCLUDE_DIRS = ("shared", "skills", "scripts")
-INCLUDE_FILES = ("action.yml", ".pre-commit-hooks.yaml")
+INCLUDE_FILES = ("action.yml", ".pre-commit-hooks.yaml", "appsec.py", "pyproject.toml")
 
 
 def _sha256_file(path: Path) -> str:

@@ -27,7 +27,7 @@ license: MIT
 compatibility: "Requires Python 3.11+ and git (zero external dependencies)"
 metadata:
   author: "VyxorDev"
-  version: "2.5.0"
+  version: "2.6.0"
 ---
 
 # appsec-suite-bundle
@@ -87,6 +87,8 @@ def build_bundle() -> int:
         count += 1
 
     for p in sorted(SHARED_DIR.glob("*.py")):
+        if p.name == "__init__.py":
+            continue
         shutil.copyfile(p, BUNDLE_DIR / "scripts" / "shared" / p.name)
         count += 1
 
@@ -125,6 +127,8 @@ def check_bundle() -> int:
             issues.append(f"DRIFT: scripts/{script.name}")
 
     for p in sorted(SHARED_DIR.glob("*.py")):
+        if p.name == "__init__.py":
+            continue
         dst = BUNDLE_DIR / "scripts" / "shared" / p.name
         if not dst.is_file() or _sha256(p) != _sha256(dst):
             issues.append(f"DRIFT: scripts/shared/{p.name}")

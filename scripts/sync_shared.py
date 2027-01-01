@@ -35,6 +35,8 @@ def _resolve_manifest() -> dict[str, list[str]]:
     manifest: dict[str, list[str]] = {k: list(v) for k, v in SKILL_MANIFEST.items()}
     full_hunt_files: list[str] = []
     for p in sorted(SHARED_DIR.glob("*.py")):
+        if p.name == "__init__.py":
+            continue
         full_hunt_files.append(p.name)
     if (SHARED_DIR / "finding-schema.json").is_file():
         full_hunt_files.append("finding-schema.json")

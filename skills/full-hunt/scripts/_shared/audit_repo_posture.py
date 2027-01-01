@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -64,7 +65,16 @@ def audit_posture(repo: Path) -> dict[str, Any]:
     if (repo / "package.json").is_file() and not any((repo / lf).is_file() for lf in ("package-lock.json", "pnpm-lock.yaml", "yarn.lock")):
         lock_issues.append("package.json missing lockfile")
     if (repo / "pyproject.toml").is_file() and not any((repo / lf).is_file() for lf in ("uv.lock", "poetry.lock", "pdm.lock")):
-        lock_issues.append("pyproject.toml missing lockfile")
+        requires_lock = True
+        try:
+            pyproj = tomllib.loads((repo / "pyproject.toml").read_text(encoding="utf-8-sig"))
+            deps = pyproj.get("project", {}).get("dependencies")
+            if deps is None or (isinstance(deps, list) and len(deps) == 0):
+                requires_lock = False
+        except (OSError, tomllib.TOMLDecodeError):
+            requires_lock = True
+        if requires_lock:
+            lock_issues.append("pyproject.toml missing lockfile")
     if (repo / "Cargo.toml").is_file() and not (repo / "Cargo.lock").is_file():
         lock_issues.append("Cargo.toml missing Cargo.lock")
     _add("POSTURE-LOCK-001", len(lock_issues) == 0, 15, "All detected manifests have lockfiles." if not lock_issues else "; ".join(lock_issues))

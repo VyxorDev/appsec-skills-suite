@@ -38,6 +38,7 @@ SUITES: tuple[tuple[str, list[str]], ...] = (
     ("aibom-cdx17", [sys.executable, "evals/aibom/run_evals.py"]),
     ("gha-workflows", [sys.executable, "evals/workflows/run_evals.py"]),
     ("self-integrity", [sys.executable, "evals/integrity/run_evals.py"]),
+    ("unified-cli", [sys.executable, "evals/cli/run_evals.py"]),
     ("standalone-install", [sys.executable, "evals/standalone/run_evals.py"]),
     ("e2e-pipeline", [sys.executable, "evals/e2e/run_pipeline_eval.py"]),
 )

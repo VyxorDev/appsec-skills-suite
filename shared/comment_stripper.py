@@ -136,3 +136,37 @@ def strip_comments_preserve_lines(text: str, rel_path: str) -> str:
     if suffix in C_STYLE_EXTENSIONS:
         return _strip_c_style_comments(text)
     return text
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import sys
+
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+
+    parser = argparse.ArgumentParser(description="Line-preserving comment stripper (Python and C-family/JS/TS/Go/Rust/Java).")
+    parser.add_argument("--file", help="Input source file path (reads stdin if omitted).")
+    parser.add_argument("--ext", default=".py", help="Extension hint when reading from stdin (default: .py).")
+    args = parser.parse_args(argv)
+
+    if args.file:
+        path = Path(args.file)
+        if not path.is_file():
+            print(f"ERROR: file not found: {path}", file=sys.stderr)
+            return 1
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        sys.stdout.write(strip_comments_preserve_lines(text, path.name))
+    else:
+        text = sys.stdin.read()
+        hint = args.ext if args.ext.startswith(".") else f".{args.ext}"
+        sys.stdout.write(strip_comments_preserve_lines(text, f"stdin{hint}"))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
