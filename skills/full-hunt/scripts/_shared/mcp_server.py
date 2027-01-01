@@ -421,6 +421,12 @@ def handle_request(msg: Any) -> dict[str, Any] | None:
 
 
 def main() -> int:
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace" if stream is sys.stderr else "strict")
+            except (OSError, ValueError):
+                pass
     _log(f"Starting {SERVER_NAME} v{SERVER_VERSION} over stdio")
     for raw_line in sys.stdin:
         line = raw_line.strip()
