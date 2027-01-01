@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Requires Python 3.11+ (zero external dependencies)"
 metadata:
   author: "VyxorDev"
-  version: "2.4.0"
+  version: "2.5.0"
 ---
 
 # repro-forge

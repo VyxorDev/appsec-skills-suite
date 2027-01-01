@@ -14,14 +14,18 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from ast_taint import scan_repo_taint  # noqa: E402
+from audit_agent_configs import audit_agent_configs  # noqa: E402
 from audit_api_contracts import audit_api_repo  # noqa: E402
 from audit_iac import audit_iac_repo  # noqa: E402
 from audit_licenses import _load_policy, audit_licenses  # noqa: E402
 from audit_repo_posture import audit_posture  # noqa: E402
+from audit_workflows import audit_workflows  # noqa: E402
 from autofix import propose_fixes  # noqa: E402
+from generate_aibom import generate_aibom  # noqa: E402
 from generate_cbom import generate_cbom  # noqa: E402
 from generate_threat_model import generate_threat_model  # noqa: E402
 from mcp_audit import audit_mcp_config, audit_tools_list  # noqa: E402
+from scan_secrets import scan_repo_secrets  # noqa: E402
 from scan_rules import (  # noqa: E402
     _collect_files,
     _compute_diff_changed_lines,
@@ -33,7 +37,7 @@ from validate_finding import DEFAULT_SCHEMA_PATH, load_json, validate_finding  #
 from validate_skill import parse_frontmatter  # noqa: E402
 
 SERVER_NAME = "appsec-skills-suite"
-SERVER_VERSION = "2.4.0"
+SERVER_VERSION = "2.5.0"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2024-11-05")
 
 JSONRPC_PARSE_ERROR = -32700
@@ -220,6 +224,46 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {"target_path": {"type": "string", "description": "Directory path to analyze."}},
+            "required": ["target_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "audit_agent_configs",
+        "description": "Audit repo AI IDE/agent configs offline for zero-click hooks, autoApprove, and proxy hijacking.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"target_path": {"type": "string", "description": "Directory path to analyze."}},
+            "required": ["target_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "scan_secrets",
+        "description": "Scan a directory for hardcoded secrets and high-entropy literals (strictly redacted output).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"target_path": {"type": "string", "description": "Directory path to scan."}},
+            "required": ["target_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "generate_aibom",
+        "description": "Generate deterministic CycloneDX 1.7 AI/ML-BOM JSON (zero secret leakage).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"target_path": {"type": "string", "description": "Directory path to scan."}},
+            "required": ["target_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "audit_workflows",
+        "description": "Audit GitHub Actions workflows for SHA pinning, pwn requests, permissions, and script injection.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"target_path": {"type": "string", "description": "Directory path to scan."}},
             "required": ["target_path"],
             "additionalProperties": False,
         },
@@ -565,6 +609,37 @@ def _handle_generate_threat_model(arguments: dict[str, Any]) -> dict[str, Any]:
     return _tool_json(dossier)
 
 
+def _handle_audit_agent_configs(arguments: dict[str, Any]) -> dict[str, Any]:
+    target, err = _require_target_dir(arguments)
+    if err is not None or target is None:
+        return err  # type: ignore[return-value]
+    findings, files_checked = audit_agent_configs(target, include_tests=False)
+    return _tool_json({"files_checked": files_checked, "finding_count": len(findings), "findings": findings})
+
+
+def _handle_scan_secrets(arguments: dict[str, Any]) -> dict[str, Any]:
+    target, err = _require_target_dir(arguments)
+    if err is not None or target is None:
+        return err  # type: ignore[return-value]
+    findings, files_scanned = scan_repo_secrets(target, include_tests=False)
+    return _tool_json({"files_scanned": files_scanned, "finding_count": len(findings), "findings": findings})
+
+
+def _handle_generate_aibom(arguments: dict[str, Any]) -> dict[str, Any]:
+    target, err = _require_target_dir(arguments)
+    if err is not None or target is None:
+        return err  # type: ignore[return-value]
+    return _tool_json(generate_aibom(target, deterministic=True, include_tests=False))
+
+
+def _handle_audit_workflows(arguments: dict[str, Any]) -> dict[str, Any]:
+    target, err = _require_target_dir(arguments)
+    if err is not None or target is None:
+        return err  # type: ignore[return-value]
+    findings, files_checked = audit_workflows(target)
+    return _tool_json({"workflows_checked": files_checked, "finding_count": len(findings), "findings": findings})
+
+
 TOOL_HANDLERS = {
     "list_skills": _handle_list_skills,
     "get_skill_playbook": _handle_get_skill_playbook,
@@ -580,6 +655,10 @@ TOOL_HANDLERS = {
     "audit_licenses": _handle_audit_licenses,
     "propose_autofix": _handle_propose_autofix,
     "generate_threat_model": _handle_generate_threat_model,
+    "audit_agent_configs": _handle_audit_agent_configs,
+    "scan_secrets": _handle_scan_secrets,
+    "generate_aibom": _handle_generate_aibom,
+    "audit_workflows": _handle_audit_workflows,
 }
 
 

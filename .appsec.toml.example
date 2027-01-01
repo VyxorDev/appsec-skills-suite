@@ -1,0 +1,23 @@
+# Example Policy-as-Code configuration for appsec-skills-suite (v2.5.0)
+# Copy to `.appsec.toml` at your repository root to activate automatically.
+
+[scan]
+exclude_paths = ["vendor/**", "generated/**"]
+fail_on = "high"
+
+[severity_overrides]
+# "WEB-DEBUG-001" = "info"
+
+[licenses]
+deny = ["AGPL-3.0-only", "GPL-3.0-only"]
+warn_unknown = true
+
+# [[custom_rules]]
+# id = "ORG-CUSTOM-001"
+# title = "Disallowed internal endpoint"
+# severity = "high"
+# cwe = "CWE-200"
+# owasp_agentic = "ASI04"
+# globs = ["*.py", "*.ts"]
+# regex = "internal\\.corp\\.local"
+# remediation = "Route traffic through the approved API gateway."

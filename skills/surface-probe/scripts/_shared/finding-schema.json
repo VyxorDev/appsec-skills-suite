@@ -169,6 +169,18 @@
     "scrubbed": {
       "type": "boolean",
       "description": "True only after local paths and secrets have been sanitized."
+    },
+    "cwe": {
+      "type": ["string", "null"],
+      "description": "Optional CWE identifier (e.g. CWE-78)."
+    },
+    "owasp_agentic": {
+      "type": ["string", "null"],
+      "description": "Optional OWASP Top 10 for Agentic Applications 2026 ID (ASI01-ASI10)."
+    },
+    "remediation": {
+      "type": ["string", "null"],
+      "description": "Optional concise remediation guidance."
     }
   }
 }

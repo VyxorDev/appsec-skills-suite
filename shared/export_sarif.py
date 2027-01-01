@@ -18,7 +18,7 @@ from validate_finding import DEFAULT_SCHEMA_PATH, load_json, validate_finding  #
 
 SARIF_SCHEMA_URI = "https://json.schemastore.org/sarif-2.1.0.json"
 TOOL_NAME = "appsec-skills-suite"
-TOOL_VERSION = "1.0.0"
+TOOL_VERSION = "2.5.0"
 TOOL_INFO_URI = "https://github.com/VyxorDev/appsec-skills-suite"
 
 SEVERITY_TO_SECURITY_SCORE: dict[str, str] = {
@@ -50,26 +50,37 @@ def _fingerprint(rule_id: str, uri: str, line_start: int | None, symbol: str | N
     return hashlib.sha256(basis.encode("utf-8")).hexdigest()[:32]
 
 
-def build_sarif(findings: list[dict[str, Any]]) -> dict[str, Any]:
+def build_sarif(findings: list[dict[str, Any]], category: str = "appsec-skills-suite") -> dict[str, Any]:
     rules_by_id: dict[str, dict[str, Any]] = {}
     rule_max_score: dict[str, float] = {}
     results: list[dict[str, Any]] = []
+    norm_category = (category or "appsec-skills-suite").strip().rstrip("/")
 
     for rec in findings:
         skill_source = rec["skill_source"]
-        category = rec["category"]
+        category_tag = rec["category"]
         severity = rec["severity"]
-        rule_id = f"{skill_source}/{category}"
+        rule_id = f"{skill_source}/{category_tag}"
         score_str = SEVERITY_TO_SECURITY_SCORE[severity]
         score_val = float(score_str)
 
+        cwe = rec.get("cwe") or rec.get("evidence", {}).get("cwe") or ""
+        owasp_ag = rec.get("owasp_agentic") or rec.get("evidence", {}).get("owasp_agentic") or ""
+        remediation = rec.get("remediation") or rec.get("evidence", {}).get("summary", "")
+
         if rule_id not in rules_by_id:
+            tags = ["security", skill_source, category_tag]
+            if isinstance(cwe, str) and cwe.upper().startswith("CWE-"):
+                tags.append(f"external/cwe/{cwe.lower()}")
+            if isinstance(owasp_ag, str) and owasp_ag.upper().startswith("ASI"):
+                tags.append(f"owasp/agentic/{owasp_ag.upper()}")
             rules_by_id[rule_id] = {
                 "id": rule_id,
-                "shortDescription": {"text": f"{skill_source}: {category}"},
+                "shortDescription": {"text": f"{skill_source}: {category_tag}"},
+                "help": {"text": str(remediation), "markdown": f"**Remediation:** {remediation}"},
                 "properties": {
                     "security-severity": score_str,
-                    "tags": ["security", skill_source, category],
+                    "tags": tags,
                 },
             }
             rule_max_score[rule_id] = score_val
@@ -121,6 +132,7 @@ def build_sarif(findings: list[dict[str, Any]]) -> dict[str, Any]:
         "$schema": SARIF_SCHEMA_URI,
         "runs": [
             {
+                "automationDetails": {"id": f"{norm_category}/"},
                 "tool": {
                     "driver": {
                         "name": TOOL_NAME,
@@ -141,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--input", required=True, help="Input finding JSON file (object or array).")
     parser.add_argument("--output", required=True, help="Output SARIF 2.1.0 file path.")
+    parser.add_argument("--category", default="appsec-skills-suite", help="SARIF automationDetails.id category (default: appsec-skills-suite).")
     args = parser.parse_args(argv)
 
     input_path = Path(args.input)
@@ -174,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {err}", file=sys.stderr)
         return 1
 
-    sarif = build_sarif(records)
+    sarif = build_sarif(records, category=args.category)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(sarif, indent=2) + "\n", encoding="utf-8")
     rule_count = len(sarif["runs"][0]["tool"]["driver"]["rules"])

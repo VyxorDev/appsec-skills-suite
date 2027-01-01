@@ -74,7 +74,7 @@ def main() -> int:
 
         driver = sarif["runs"][0]["tool"]["driver"]
         assert driver["name"] == "appsec-skills-suite"
-        assert driver["version"] == "1.0.0"
+        assert driver["version"] == "2.5.0"
         rules = {r["id"]: r for r in driver["rules"]}
         assert len(rules) == 2, f"Expected 2 deduplicated rules, got {list(rules)}"
         assert rules["boundary-breaker/parser-edge-case"]["properties"]["security-severity"] == "9.5"
