@@ -1,0 +1,89 @@
+[
+  {
+    "id": "ASI-RCE-001",
+    "title": "LLM or agent output passed directly into dynamic code or shell execution",
+    "category": "agentic-rce",
+    "default_severity": "critical",
+    "cwe": "CWE-94",
+    "owasp_agentic": "ASI05",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.mjs", "*.cjs"],
+    "pattern": "(?:\\b(?:exec|eval)\\s*\\(\\s*(?:response|completion|llm_output|agent_output|model_output)\\b|child_process\\.exec\\s*\\(\\s*(?:llm|response|completion|agent_output)\\b)",
+    "exclude_guard": null,
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does untrusted model output reach eval/exec/shell without sandboxing or schema validation?"
+    ],
+    "remediation_hint": "Never execute raw LLM output; use structured JSON tool calls with strict allowlists."
+  },
+  {
+    "id": "ASI-MEM-001",
+    "title": "Agent memory or vector DB ingestion without tenant/validation isolation",
+    "category": "agentic-memory-poisoning",
+    "default_severity": "high",
+    "cwe": "CWE-20",
+    "owasp_agentic": "ASI06",
+    "file_globs": ["*.py", "*.js", "*.ts"],
+    "pattern": "\\b(?:add_documents|save_context|memory\\.add|index\\.upsert|collection\\.upsert)\\s*\\(",
+    "exclude_guard": "(?:tenant_id|namespace|sanitize|validate_memory|user_id)",
+    "capability_provides": ["prompt_injection"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Is external/user-supplied content persisted into shared agent memory without tenant scoping or sanitization?"
+    ],
+    "remediation_hint": "Scope vector/memory writes by tenant_id/namespace and validate/sanitize content before ingestion."
+  },
+  {
+    "id": "ASI-LOOP-001",
+    "title": "Unbounded autonomous agent loop without iteration or budget cap",
+    "category": "agentic-unbounded-loop",
+    "default_severity": "medium",
+    "cwe": "CWE-835",
+    "owasp_agentic": "ASI08",
+    "multiline": true,
+    "file_globs": ["*.py", "*.js", "*.ts"],
+    "pattern": "(?:while\\s+True\\s*:[\\s\\S]{0,160}?\\.(?:invoke|run|create)\\s*\\(|\\bmax_iterations\\s*=\\s*None\\b|\\bmax_steps\\s*=\\s*0\\b)",
+    "exclude_guard": "(?:max_iterations\\s*=\\s*[1-9]|max_steps\\s*=\\s*[1-9]|MAX_STEPS|MAX_ITER)",
+    "capability_provides": ["leak_config_meta"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can an adversarial prompt trigger an infinite tool/LLM loop causing cost or DoS exhaustion?"
+    ],
+    "remediation_hint": "Enforce explicit finite max_iterations/max_steps and token/cost budgets on every agent loop."
+  },
+  {
+    "id": "ASI-A2A-001",
+    "title": "Plaintext HTTP or disabled TLS on inter-agent / A2A endpoint",
+    "category": "agentic-insecure-a2a",
+    "default_severity": "high",
+    "cwe": "CWE-306",
+    "owasp_agentic": "ASI07",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.json", "*.yml", "*.yaml"],
+    "pattern": "(?:http://[^\\s\"']+\\.well-known/agent\\.json|(?:a2a_endpoint|agent_card_url)\\s*[:=]\\s*[\"']http://[^\\s\"']+|agent_card_url[\\s\\S]{0,80}?verify\\s*=\\s*False)",
+    "exclude_guard": "(?:localhost|127\\.0\\.0\\.1)",
+    "capability_provides": ["auth_bypass"],
+    "capability_requires": ["internal_network"],
+    "triage_questions": [
+      "Does inter-agent discovery or messaging travel over unencrypted HTTP or skip TLS verification?"
+    ],
+    "remediation_hint": "Use HTTPS with mutual authentication or verified TLS certificates for all A2A endpoints."
+  },
+  {
+    "id": "ASI-TOOL-001",
+    "title": "Destructive operation inside agent tool definition without approval check",
+    "category": "agentic-excessive-agency",
+    "default_severity": "high",
+    "cwe": "CWE-862",
+    "owasp_agentic": "ASI02",
+    "multiline": true,
+    "file_globs": ["*.py"],
+    "pattern": "@(?:tool|StructuredTool|FunctionTool)\\b[\\s\\S]{0,240}?(?:shutil\\.rmtree|os\\.remove|DROP\\s+TABLE|DELETE\\s+FROM)",
+    "exclude_guard": "(?:require_approval|confirm_action|human_approval|approved)",
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Can the agent execute destructive file or database operations without explicit human confirmation?"
+    ],
+    "remediation_hint": "Gate destructive agent tools behind explicit human-in-the-loop approval checks."
+  }
+]

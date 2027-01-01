@@ -13,6 +13,15 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from ast_taint import scan_repo_taint  # noqa: E402
+from audit_api_contracts import audit_api_repo  # noqa: E402
+from audit_iac import audit_iac_repo  # noqa: E402
+from audit_licenses import _load_policy, audit_licenses  # noqa: E402
+from audit_repo_posture import audit_posture  # noqa: E402
+from autofix import propose_fixes  # noqa: E402
+from generate_cbom import generate_cbom  # noqa: E402
+from generate_threat_model import generate_threat_model  # noqa: E402
+from mcp_audit import audit_mcp_config, audit_tools_list  # noqa: E402
 from scan_rules import (  # noqa: E402
     _collect_files,
     _compute_diff_changed_lines,
@@ -24,7 +33,7 @@ from validate_finding import DEFAULT_SCHEMA_PATH, load_json, validate_finding  #
 from validate_skill import parse_frontmatter  # noqa: E402
 
 SERVER_NAME = "appsec-skills-suite"
-SERVER_VERSION = "2.2.0"
+SERVER_VERSION = "2.4.0"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2024-11-05")
 
 JSONRPC_PARSE_ERROR = -32700
@@ -110,6 +119,108 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "finding": {"type": "object", "description": "Finding JSON record to validate."}
             },
             "required": ["finding"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "audit_mcp_tools",
+        "description": "Audit MCP tool definitions (OWASP MCP03) and/or client config JSON offline.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "tools": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": "Optional array of MCP tool definition objects from tools/list.",
+                },
+                "config": {
+                    "type": "object",
+                    "description": "Optional MCP client config object containing mcpServers.",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "run_ast_taint",
+        "description": "Run Python stdlib AST intra-procedural taint analysis on a directory.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"target_path": {"type": "string", "description": "Directory path to scan."}},
+            "required": ["target_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "generate_cbom",
+        "description": "Generate deterministic CycloneDX 1.7 CBOM and PQC readiness metrics for a directory.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"target_path": {"type": "string", "description": "Directory path to scan."}},
+            "required": ["target_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "audit_api_contracts",
+        "description": "Audit OpenAPI 3.x and GraphQL SDL contracts offline.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"target_path": {"type": "string", "description": "Directory path to scan."}},
+            "required": ["target_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "audit_iac",
+        "description": "Audit Dockerfiles, Compose, Kubernetes YAML, and Terraform files offline.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"target_path": {"type": "string", "description": "Directory path to scan."}},
+            "required": ["target_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "audit_repo_posture",
+        "description": "Compute offline OpenSSF-inspired repository security posture score (0-100).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"target_path": {"type": "string", "description": "Directory path to scan."}},
+            "required": ["target_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "audit_licenses",
+        "description": "Inventory SPDX licenses and check copyleft deny policies offline.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target_path": {"type": "string", "description": "Directory path to scan."},
+                "deny": {"type": "array", "items": {"type": "string"}, "description": "Optional denied SPDX IDs."},
+            },
+            "required": ["target_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "propose_autofix",
+        "description": "Propose safe dry-run remediation patches as unified diff (NEVER mutates files).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"target_path": {"type": "string", "description": "Directory path to analyze."}},
+            "required": ["target_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "generate_threat_model",
+        "description": "Generate unified attack-surface and threat-model dossier JSON + Mermaid diagram.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"target_path": {"type": "string", "description": "Directory path to analyze."}},
+            "required": ["target_path"],
             "additionalProperties": False,
         },
     },
@@ -342,12 +453,133 @@ def _handle_validate_finding(arguments: dict[str, Any]) -> dict[str, Any]:
     return _tool_json({"valid": len(errors) == 0, "errors": errors}, is_error=False)
 
 
+def _handle_audit_mcp_tools(arguments: dict[str, Any]) -> dict[str, Any]:
+    allowed_keys = {"tools", "config"}
+    if set(arguments.keys()) - allowed_keys:
+        return _tool_json(
+            {"error": f"Unexpected arguments: {sorted(set(arguments.keys()) - allowed_keys)}"},
+            is_error=True,
+        )
+    tools = arguments.get("tools")
+    config = arguments.get("config")
+    if tools is None and config is None:
+        return _tool_json(
+            {"error": "audit_mcp_tools requires at least one of 'tools' or 'config'."},
+            is_error=True,
+        )
+    findings: list[dict[str, Any]] = []
+    tools_count = 0
+    if tools is not None:
+        if not isinstance(tools, list):
+            return _tool_json({"error": "'tools' must be an array of objects."}, is_error=True)
+        tools_count = len(tools)
+        findings.extend(audit_tools_list(tools, "mcp:tools"))
+    if config is not None:
+        if not isinstance(config, dict):
+            return _tool_json({"error": "'config' must be an object."}, is_error=True)
+        findings.extend(audit_mcp_config(config, "mcp:config"))
+    return _tool_json(
+        {
+            "tools_audited": tools_count,
+            "finding_count": len(findings),
+            "findings": findings,
+        }
+    )
+
+
+def _require_target_dir(arguments: dict[str, Any], allowed: set[str] = {"target_path"}) -> tuple[Path | None, dict[str, Any] | None]:
+    if set(arguments.keys()) - allowed:
+        return None, _tool_json({"error": f"Unexpected arguments: {sorted(set(arguments.keys()) - allowed)}"}, is_error=True)
+    raw = arguments.get("target_path")
+    if not isinstance(raw, str) or not raw.strip():
+        return None, _tool_json({"error": "Requires string argument 'target_path'."}, is_error=True)
+    target = Path(raw).resolve()
+    if not target.is_dir():
+        return None, _tool_json({"error": f"Target directory not found: {raw}"}, is_error=True)
+    return target, None
+
+
+def _handle_run_ast_taint(arguments: dict[str, Any]) -> dict[str, Any]:
+    target, err = _require_target_dir(arguments)
+    if err is not None or target is None:
+        return err  # type: ignore[return-value]
+    return _tool_json(scan_repo_taint(target, include_tests=False))
+
+
+def _handle_generate_cbom(arguments: dict[str, Any]) -> dict[str, Any]:
+    target, err = _require_target_dir(arguments)
+    if err is not None or target is None:
+        return err  # type: ignore[return-value]
+    cbom, findings = generate_cbom(target, deterministic=True, include_tests=False)
+    return _tool_json({"cbom": cbom, "finding_count": len(findings), "findings": findings})
+
+
+def _handle_audit_api_contracts(arguments: dict[str, Any]) -> dict[str, Any]:
+    target, err = _require_target_dir(arguments)
+    if err is not None or target is None:
+        return err  # type: ignore[return-value]
+    findings, files_checked = audit_api_repo(target, include_tests=False)
+    return _tool_json({"files_checked": files_checked, "finding_count": len(findings), "findings": findings})
+
+
+def _handle_audit_iac(arguments: dict[str, Any]) -> dict[str, Any]:
+    target, err = _require_target_dir(arguments)
+    if err is not None or target is None:
+        return err  # type: ignore[return-value]
+    findings, files_checked = audit_iac_repo(target, include_tests=False)
+    return _tool_json({"files_checked": files_checked, "finding_count": len(findings), "findings": findings})
+
+
+def _handle_audit_repo_posture(arguments: dict[str, Any]) -> dict[str, Any]:
+    target, err = _require_target_dir(arguments)
+    if err is not None or target is None:
+        return err  # type: ignore[return-value]
+    return _tool_json(audit_posture(target))
+
+
+def _handle_audit_licenses(arguments: dict[str, Any]) -> dict[str, Any]:
+    target, err = _require_target_dir(arguments, {"target_path", "deny"})
+    if err is not None or target is None:
+        return err  # type: ignore[return-value]
+    deny_arg = arguments.get("deny")
+    if deny_arg is not None and (not isinstance(deny_arg, list) or not all(isinstance(x, str) for x in deny_arg)):
+        return _tool_json({"error": "'deny' must be an array of SPDX strings."}, is_error=True)
+    deny_csv = ",".join(deny_arg) if deny_arg else None
+    deny, warn_unk = _load_policy(target / ".appsec.toml", deny_csv)
+    return _tool_json(audit_licenses(target, deny=deny, warn_unknown=warn_unk))
+
+
+def _handle_propose_autofix(arguments: dict[str, Any]) -> dict[str, Any]:
+    target, err = _require_target_dir(arguments)
+    if err is not None or target is None:
+        return err  # type: ignore[return-value]
+    # Enforce strictly dry-run over MCP (never mutate files)
+    return _tool_json(propose_fixes(target, apply=False))
+
+
+def _handle_generate_threat_model(arguments: dict[str, Any]) -> dict[str, Any]:
+    target, err = _require_target_dir(arguments)
+    if err is not None or target is None:
+        return err  # type: ignore[return-value]
+    dossier, _ = generate_threat_model(target)
+    return _tool_json(dossier)
+
+
 TOOL_HANDLERS = {
     "list_skills": _handle_list_skills,
     "get_skill_playbook": _handle_get_skill_playbook,
     "scan_snippet": _handle_scan_snippet,
     "scan_directory": _handle_scan_directory,
     "validate_finding": _handle_validate_finding,
+    "audit_mcp_tools": _handle_audit_mcp_tools,
+    "run_ast_taint": _handle_run_ast_taint,
+    "generate_cbom": _handle_generate_cbom,
+    "audit_api_contracts": _handle_audit_api_contracts,
+    "audit_iac": _handle_audit_iac,
+    "audit_repo_posture": _handle_audit_repo_posture,
+    "audit_licenses": _handle_audit_licenses,
+    "propose_autofix": _handle_propose_autofix,
+    "generate_threat_model": _handle_generate_threat_model,
 }
 
 

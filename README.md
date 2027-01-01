@@ -146,7 +146,82 @@ Add to your Antigravity, Claude Code, or Cursor MCP configuration:
 }
 ```
 
-Exposes `list_skills`, `get_skill_playbook`, `scan_snippet`, `scan_directory`, and `validate_finding` over newline-delimited JSON-RPC 2.0 with strict `stdout` isolation.
+Exposes `list_skills`, `get_skill_playbook`, `scan_snippet`, `scan_directory`, `validate_finding`, and `audit_mcp_tools` over newline-delimited UTF-8 JSON-RPC 2.0 with strict `stdout` isolation.
+
+## Offline MCP Tool Poisoning & Rug-Pull Pinning (`shared/mcp_audit.py`)
+
+```bash
+# Audit MCP client config and static tools/list export offline (OWASP MCP03)
+python shared/mcp_audit.py --config mcp.json --tools-json tools.json --fail-on high --out mcp-audit.json
+
+# Pin complete normalized tool definitions (including inputSchema/outputSchema/annotations)
+python shared/mcp_audit.py --tools-json tools.json --write-pins .appsec-mcp-pins.json
+
+# Verify against pins (catches silent rug-pulls and unpinned additions)
+python shared/mcp_audit.py --tools-json tools.json --verify-pins .appsec-mcp-pins.json --fail-on high
+```
+
+## AI Rules-File & Test-Tampering PR Guard (`--pr-guard`, `--staged`)
+
+```bash
+# Check PR diff for steering-file edits, reason-less appsec-ignore, and deleted/skipped tests
+python shared/scan_rules.py --repo . --packs auto --pr-guard origin/main --fail-on high --out pr-guard.json
+
+# Pre-commit mode against staged changes
+python shared/scan_rules.py --repo . --packs auto --staged --pr-guard HEAD --fail-on high --out staged.json
+```
+
+## Slopsquatting Dependency Checker (`shared/check_deps.py`)
+
+```bash
+# Offline-by-default check (zero network calls)
+python shared/check_deps.py --repo . --fail-on high --out deps.json
+
+# Opt-in live PyPI/npm 404 check (5s timeout per package)
+python shared/check_deps.py --repo . --verify-registries --fail-on critical --out deps-live.json
+```
+
+## `pre-commit` Integration
+
+```yaml
+repos:
+  - repo: https://github.com/VyxorDev/appsec-skills-suite
+    rev: v2.3.0
+    hooks:
+      - id: appsec-staged-scan
+      - id: appsec-mcp-audit
+      - id: appsec-dep-check
+```
+
+## Deep AppSec Platform (`v2.4.0`, Zero External Dependencies)
+
+```bash
+# Python AST intra-procedural taint analysis (web, CLI/env, and LLM sources)
+python shared/ast_taint.py --repo . --out .tmp/taint.json --fail-on high
+
+# CycloneDX 1.7 CBOM & Post-Quantum Cryptography readiness inventory
+python shared/generate_cbom.py --repo . --deterministic --out .tmp/cbom.cdx.json --findings-out .tmp/cbom-findings.json
+
+# OpenAPI 3.x & GraphQL SDL contract security linter
+python shared/audit_api_contracts.py --repo . --out .tmp/api.json --fail-on high
+
+# Dockerfile, Docker Compose, Kubernetes & Terraform IaC auditor
+python shared/audit_iac.py --repo . --out .tmp/iac.json --fail-on high
+
+# SLSA v1.0 / in-toto provenance & CycloneDX 1.7 VEX
+python shared/generate_provenance.py provenance --artifact dist/appsec-suite-bundle --out .tmp/prov.intoto.json --builder-id https://github.com/actions/runner
+python shared/generate_provenance.py vex --scan-json .tmp/scan.json --out .tmp/vex.cdx.json --product-name appsec-skills-suite --deterministic
+
+# Offline repo security posture (0-100) & SPDX license/copyleft scanner
+python shared/audit_repo_posture.py --repo . --out .tmp/posture.json
+python shared/audit_licenses.py --repo . --deny AGPL-3.0-only --out .tmp/licenses.json
+
+# Deterministic dry-run safe auto-remediation (pass --apply to write in place)
+python shared/autofix.py --repo . --out-patch .tmp/fixes.patch --out-json .tmp/fixes.json
+
+# Unified attack-surface & threat-model dossier (Markdown + JSON + Mermaid)
+python shared/generate_threat_model.py --repo . --out-md .tmp/threat-model.md --out-json .tmp/threat-model.json
+```
 
 ## Scope & Non-Goals
 
