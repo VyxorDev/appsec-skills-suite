@@ -32,6 +32,7 @@ FRAMEWORK_MARKERS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     ("cobra", "cli-parser", re.compile(r"spf13/cobra")),
     ("openapi", "api-spec", re.compile(r"""["']?openapi["']?\s*[:=]|["']?swagger["']?\s*[:=]""", re.IGNORECASE)),
     ("graphql", "api-spec", re.compile(r"\btype\s+Query\b|\btype\s+Mutation\b")),
+    ("ai-agent-sdk", "agentic-code", re.compile(r"\b(?:import\s+openai|from\s+openai\b|import\s+anthropic|from\s+anthropic\b|from\s+langchain|import\s+langchain|from\s+langgraph|import\s+crewai|from\s+google\s+import\s+genai|@modelcontextprotocol/)\b")),
 )
 
 
@@ -96,6 +97,8 @@ def _select_rule_packs(archetypes: set[str]) -> list[str]:
         packs.append("cicd_iac")
     if "agent-supply-chain" in archetypes:
         packs.append("agent_supply_chain")
+    if "agentic-code" in archetypes:
+        packs.append("agentic_code")
     if not packs:
         packs.extend(["web_api", "cli_parsers"])
     return sorted(dict.fromkeys(packs))

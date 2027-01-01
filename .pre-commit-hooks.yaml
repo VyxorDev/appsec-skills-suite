@@ -1,0 +1,20 @@
+- id: appsec-staged-scan
+  name: AppSec Staged Rule & PR Guard Scan
+  description: Scan staged git changes with deterministic rule packs and AI steering/suppression/test-tampering guards.
+  entry: python shared/scan_rules.py --repo . --packs auto --staged --pr-guard HEAD --fail-on high --out .appsec-staged-scan.json
+  language: system
+  pass_filenames: false
+
+- id: appsec-mcp-audit
+  name: AppSec MCP Config & Tool Poisoning Audit
+  description: Audit staged MCP client config JSON files offline for OWASP MCP03 poisoning and risky server configs.
+  entry: python -c "import subprocess, sys; r = subprocess.run(['git', 'diff', '--cached', '--name-only'], text=True, capture_output=True); files = [f.strip() for f in r.stdout.splitlines() if f.strip().endswith(('mcp.json', '.mcp.json', 'claude_desktop_config.json', 'mcp_config.json'))]; sys.exit(0) if not files else sys.exit(max(subprocess.run([sys.executable, 'shared/mcp_audit.py', '--config', f, '--fail-on', 'high']).returncode for f in files))"
+  language: system
+  pass_filenames: false
+
+- id: appsec-dep-check
+  name: AppSec Offline Dependency Slopsquatting Check
+  description: Check dependency manifests offline for known AI-hallucinated packages, typosquats, and unpinned specs.
+  entry: python shared/check_deps.py --repo . --fail-on high
+  language: system
+  pass_filenames: false

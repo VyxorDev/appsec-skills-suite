@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Deterministic dry-run-by-default safe auto-remediation patch engine."""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import difflib
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+SCHEMA_VERSION = "1.0.0"
+EXCLUDED_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", "vendor", "fixtures"})
+
+YAML_LOAD_RE = re.compile(r"\byaml\.load\s*\(([^,)\n]+)\)")
+MD5_SHA1_RE = re.compile(r"\bhashlib\.(?:md5|sha1)\s*\(")
+LOCALHOST_HTTP_RE = re.compile(r"(?i)^http://(?:localhost|127\.0\.0\.1|\[\:\:1\])(?::\d+)?(?:/|$)")
+
+
+def _utf8_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+
+
+def _transform_python(text: str) -> tuple[str, list[str]]:
+    applied: list[str] = []
+    updated = text
+
+    def _fix_yaml(m: re.Match[str]) -> str:
+        applied.append("py:yaml.safe_load")
+        return f"yaml.safe_load({m.group(1)})"
+
+    updated = YAML_LOAD_RE.sub(_fix_yaml, updated)
+
+    new_lines: list[str] = []
+    for line in updated.splitlines(keepends=True):
+        if MD5_SHA1_RE.search(line) and "usedforsecurity=False" not in line.replace(" ", ""):
+            new_line = MD5_SHA1_RE.sub("hashlib.sha256(", line)
+            if new_line != line:
+                applied.append("py:hashlib.sha256")
+            new_lines.append(new_line)
+        else:
+            new_lines.append(line)
+    updated = "".join(new_lines)
+    return updated, sorted(set(applied))
+
+
+def _transform_json(text: str, fname_low: str) -> tuple[str, list[str]]:
+    applied: list[str] = []
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        return text, []
+
+    changed = False
+    # OpenAPI servers[*].url http -> https (non-localhost)
+    if "openapi" in data or "swagger" in data:
+        servers = data.get("servers")
+        if isinstance(servers, list):
+            for srv in servers:
+                if isinstance(srv, dict) and isinstance(srv.get("url"), str):
+                    url = srv["url"]
+                    if url.lower().startswith("http://") and not LOCALHOST_HTTP_RE.match(url):
+                        srv["url"] = "https://" + url[7:]
+                        applied.append("openapi:https-server")
+                        changed = True
+
+    # MCP tools JSON inputSchema missing additionalProperties: false
+    if "tools" in data and isinstance(data["tools"], list) and ("mcp" in fname_low or "tools" in fname_low):
+        for tool in data["tools"]:
+            if isinstance(tool, dict) and isinstance(tool.get("inputSchema"), dict):
+                if tool["inputSchema"].get("additionalProperties") is not False:
+                    tool["inputSchema"]["additionalProperties"] = False
+                    applied.append("mcp:additionalProperties-false")
+                    changed = True
+
+    if not changed:
+        return text, []
+    return json.dumps(data, indent=2) + "\n", sorted(set(applied))
+
+
+def _transform_workflow_yaml(text: str) -> tuple[str, list[str]]:
+    if re.search(r"^\s*permissions\s*:", text, re.MULTILINE):
+        return text, []
+    lines = text.splitlines(keepends=True)
+    if not lines:
+        return text, []
+    # Find top-level on: line and insert permissions block right after the on: section
+    on_idx = None
+    for idx, ln in enumerate(lines):
+        if re.match(r"^on\s*:", ln):
+            on_idx = idx
+            break
+    if on_idx is None:
+        return text, []
+    insert_at = on_idx + 1
+    while insert_at < len(lines):
+        cur = lines[insert_at]
+        if cur.strip() == "" or cur.startswith((" ", "\t", "#")):
+            insert_at += 1
+        else:
+            break
+    perm_block = "permissions:\n  contents: read\n\n"
+    new_text = "".join(lines[:insert_at]) + perm_block + "".join(lines[insert_at:])
+    return new_text, ["gha:permissions-contents-read"]
+
+
+def propose_fixes(repo: Path, apply: bool = False) -> dict[str, Any]:
+    patches: list[str] = []
+    proposed: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+
+    for dirpath, dirnames, filenames in os.walk(repo, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if d.lower() not in EXCLUDED_DIRS)
+        for fname in sorted(filenames):
+            full = Path(dirpath) / fname
+            if full.is_symlink():
+                continue
+            rel = full.relative_to(repo).as_posix()
+            if rel.lower().startswith("evals/fixtures/"):
+                continue
+            low = fname.lower()
+            raw = full.read_text(encoding="utf-8", errors="replace")
+
+            new_text = raw
+            transforms: list[str] = []
+            if low.endswith(".py"):
+                new_text, transforms = _transform_python(raw)
+                if transforms:
+                    try:
+                        ast.parse(new_text, filename=rel)
+                    except SyntaxError as exc:
+                        skipped.append({"file": rel, "reason": f"ast round-trip failed: {exc}"})
+                        continue
+            elif low.endswith(".json"):
+                try:
+                    new_text, transforms = _transform_json(raw, low)
+                    if transforms:
+                        json.loads(new_text)
+                except json.JSONDecodeError as exc:
+                    skipped.append({"file": rel, "reason": f"json round-trip failed: {exc}"})
+                    continue
+            elif rel.lower().startswith(".github/workflows/") and low.endswith((".yml", ".yaml")):
+                new_text, transforms = _transform_workflow_yaml(raw)
+
+            if transforms and new_text != raw:
+                diff = "".join(
+                    difflib.unified_diff(
+                        raw.splitlines(keepends=True),
+                        new_text.splitlines(keepends=True),
+                        fromfile=f"a/{rel}",
+                        tofile=f"b/{rel}",
+                    )
+                )
+                patches.append(diff)
+                proposed.append({"file": rel, "transforms": transforms, "applied": apply})
+                if apply:
+                    full.write_text(new_text, encoding="utf-8")
+
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "repo": repo.name,
+        "mode": "apply" if apply else "dry-run",
+        "patch_count": len(proposed),
+        "proposed": proposed,
+        "skipped": skipped,
+        "unified_diff": "".join(patches),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    _utf8_stdio()
+    parser = argparse.ArgumentParser(description="Deterministic dry-run-by-default safe auto-remediation engine.")
+    parser.add_argument("--repo", required=True, help="Target repository directory.")
+    parser.add_argument("--out-patch", help="Optional output path for unified diff patch file.")
+    parser.add_argument("--out-json", help="Optional output path for summary JSON.")
+    parser.add_argument("--apply", action="store_true", help="Apply validated patches in place (default: dry-run).")
+    args = parser.parse_args(argv)
+
+    repo = Path(args.repo).resolve()
+    if not repo.is_dir():
+        print(f"ERROR: repo directory not found: {repo}", file=sys.stderr)
+        return 1
+
+    result = propose_fixes(repo, apply=bool(args.apply))
+    if args.out_patch:
+        p_out = Path(args.out_patch).resolve()
+        p_out.parent.mkdir(parents=True, exist_ok=True)
+        p_out.write_text(result["unified_diff"], encoding="utf-8")
+    if args.out_json:
+        j_out = Path(args.out_json).resolve()
+        j_out.parent.mkdir(parents=True, exist_ok=True)
+        summary = {k: v for k, v in result.items() if k != "unified_diff"}
+        j_out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+    print(
+        f"AUTOFIX: mode={result['mode']} patches={result['patch_count']} skipped={len(result['skipped'])}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
