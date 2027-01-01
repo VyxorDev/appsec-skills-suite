@@ -1,0 +1,42 @@
+name: False Positive / False Negative
+description: Report a rule that fired on safe code or missed a vulnerable pattern.
+title: "[Rule]: "
+labels: ["rules"]
+body:
+  - type: input
+    id: rule_id
+    attributes:
+      label: Rule ID
+      description: Example: WEB-CMD-001, AST-SQLI-001, GHA-PWN-001
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Issue type
+      options:
+        - False positive (fired on safe code)
+        - False negative (missed vulnerable code)
+    validations:
+      required: true
+  - type: textarea
+    id: snippet
+    attributes:
+      label: Minimal code snippet
+      description: Strip secrets, internal hostnames, and proprietary logic before posting.
+      render: python
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command run
+      placeholder: appsec scan --repo . --packs web_api --out scan.json
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs actual output
+    validations:
+      required: true
