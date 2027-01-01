@@ -81,7 +81,72 @@ python shared/target_profiler.py --repo <target_repo> --out audit_out/audit-plan
 
 # Export GitHub Code Scanning SARIF 2.1.0
 python shared/export_sarif.py --input audit_out/findings-scrubbed.json --output audit_out/report.sarif
+
+# Verify paired rule regression matrix (Precision / Recall)
+python evals/regression/run_evals.py
 ```
+
+## GitHub Actions (SARIF 2.1.0)
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  appsec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: appsec
+        uses: VyxorDev/appsec-skills-suite@v2.2.0
+        with:
+          target: .
+          baseline: .appsec-baseline.json   # optional
+          diff-ref: origin/main            # optional PR scoping
+          fail-on: high
+          sarif-output: appsec-results.sarif
+      - if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ${{ steps.appsec.outputs.sarif-path }}
+```
+
+## Inline Suppressions, Baselines & Git Diff Mode
+
+```bash
+# Inline directive on finding line or immediately preceding line
+# appsec-ignore: WEB-SQL-001 -- reason: parameterized wrapper verified
+# appsec-ignore: WEB-SQL-001, WEB-CMD-001 -- reason: reviewed
+# appsec-ignore: ALL -- reason: generated fixture
+
+# Snapshot current findings to a deterministic fp_v1 baseline
+python shared/scan_rules.py --repo . --packs auto --write-baseline .appsec-baseline.json --out out.json
+
+# Fail only on net-new high/critical findings in changed lines
+python shared/scan_rules.py --repo . --packs auto --baseline .appsec-baseline.json --diff origin/main --fail-on high --out out.json
+```
+
+All suppressed hits are preserved in the JSON `suppressed` audit list (`rule_id`, `file`, `line`, `suppression_type`, `reason`) and counted in `suppressed_count`.
+
+## MCP Server (`stdio`, Zero Dependencies)
+
+Add to your Antigravity, Claude Code, or Cursor MCP configuration:
+
+```json
+{
+  "mcpServers": {
+    "appsec-skills-suite": {
+      "command": "python",
+      "args": ["/path/to/appsec-skills-suite/shared/mcp_server.py"]
+    }
+  }
+}
+```
+
+Exposes `list_skills`, `get_skill_playbook`, `scan_snippet`, `scan_directory`, and `validate_finding` over newline-delimited JSON-RPC 2.0 with strict `stdout` isolation.
 
 ## Scope & Non-Goals
 

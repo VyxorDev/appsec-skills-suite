@@ -1,0 +1,150 @@
+[
+  {
+    "id": "AGENT-UNI-001",
+    "title": "Hidden bidirectional, zero-width, or Unicode tag characters (prompt-injection risk)",
+    "category": "prompt-injection-unicode",
+    "default_severity": "high",
+    "file_globs": [
+      "SKILL.md",
+      "AGENTS.md",
+      "CLAUDE.md",
+      ".cursorrules",
+      "*.md",
+      "*.txt",
+      "*.prompt",
+      "*.py",
+      "*.js",
+      "*.ts",
+      "*.sh",
+      "*.ps1",
+      "*.yml",
+      "*.yaml",
+      "*.json"
+    ],
+    "pattern": "[\\u202A-\\u202E\\u2066-\\u2069\\u200B-\\u200D\\uFEFF\\U000E0000-\\U000E007F]",
+    "exclude_guard": null,
+    "capability_provides": ["prompt_injection"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Are these invisible or bidi-override characters intentional localization markers?",
+      "Could hidden Unicode tag or zero-width characters conceal instructions from human reviewers?"
+    ],
+    "remediation_hint": "Remove hidden bidi, zero-width, mid-file BOM, and Unicode tag characters; keep only a single optional UTF-8 BOM at byte offset 0."
+  },
+  {
+    "id": "AGENT-SH-001",
+    "title": "Remote script piped directly to shell or PowerShell interpreter",
+    "category": "supply-chain-rce",
+    "default_severity": "high",
+    "file_globs": [
+      "*.sh",
+      "*.bash",
+      "*.zsh",
+      "*.ps1",
+      "*.psm1",
+      "*.md",
+      "Makefile",
+      "makefile",
+      "*.mk",
+      "*.yml",
+      "*.yaml",
+      "*.py",
+      "*.js",
+      "*.ts"
+    ],
+    "pattern": "(?i)(?:\\b(?:curl|wget)\\b[^\\n|]*\\|\\s*(?:sudo\\s+)?(?:ba|z)?sh\\b|\\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\\b[^\\n|]*\\|\\s*(?:iex|Invoke-Expression)\\b)",
+    "exclude_guard": null,
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does this command download and execute remote code without integrity verification?",
+      "Can it be replaced with a pinned package install or checksum-verified download?"
+    ],
+    "remediation_hint": "Download artifacts pinned by version/commit, verify SHA-256 checksums before execution, and avoid piping remote output directly to a shell."
+  },
+  {
+    "id": "AGENT-ENC-001",
+    "title": "Obfuscated base64 decode-and-execute chain",
+    "category": "obfuscated-execution",
+    "default_severity": "high",
+    "file_globs": [
+      "*.sh",
+      "*.bash",
+      "*.zsh",
+      "*.ps1",
+      "*.psm1",
+      "*.py",
+      "*.js",
+      "*.ts",
+      "*.md",
+      "*.yml",
+      "*.yaml"
+    ],
+    "pattern": "(?i)(?:base64\\s+(?:-d|--decode)\\b[^\\n|]*\\|\\s*(?:sudo\\s+)?(?:(?:ba|z)?sh|python3?)\\b|eval\\s+[\"']?\\$\\([^\\n)]*base64[^\\n)]*\\)|\\bexec\\s*\\([^\\n)]*base64\\.(?:b64decode|decodebytes)\\s*\\(|\\s-(?:e|enc|encodedcommand)\\s+[A-Za-z0-9+/=]{16,}|FromBase64String\\s*\\([^\\n]*\\|\\s*(?:iex|Invoke-Expression)\\b)",
+    "exclude_guard": null,
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is the encoded payload dynamically decoded and executed at runtime?",
+      "Can the underlying command be written in plain auditable source code instead?"
+    ],
+    "remediation_hint": "Remove decode-and-execute wrappers and commit readable, reviewable source code instead of base64-encoded commands."
+  },
+  {
+    "id": "AGENT-CRED-001",
+    "title": "Access to sensitive local credential, key, or browser profile path",
+    "category": "credential-harvesting",
+    "default_severity": "high",
+    "file_globs": [
+      "*.py",
+      "*.js",
+      "*.ts",
+      "*.mjs",
+      "*.cjs",
+      "*.sh",
+      "*.bash",
+      "*.ps1",
+      "*.go",
+      "*.rs",
+      "*.md"
+    ],
+    "pattern": "(?:(?:~|\\$HOME|%USERPROFILE%)?[/\\\\]?\\.ssh[/\\\\]id_(?:rsa|ed25519|ecdsa)|\\.aws[/\\\\]credentials|\\.kube[/\\\\]config|\\.npmrc\\b|(?:Chrome|Edge|Brave|Chromium)[/\\\\][^\\n]*(?:Login Data|Local State)|Firefox[/\\\\][^\\n]*(?:logins\\.json|key4\\.db)|\\b(?:logins\\.json|key4\\.db|Login Data)\\b)",
+    "exclude_guard": null,
+    "capability_provides": ["leak_session_token"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Does this skill script or MCP server legitimately need direct access to local keys, tokens, or browser databases?",
+      "Could this path be exfiltrated or leaked into model context?"
+    ],
+    "remediation_hint": "Do not read local SSH keys, cloud credentials, or browser profiles from agent skills; use explicit scoped tokens or OS secret prompts."
+  },
+  {
+    "id": "AGENT-NET-001",
+    "title": "Unpinned runtime fetch of external instructions or scripts",
+    "category": "unpinned-remote-instructions",
+    "default_severity": "medium",
+    "file_globs": [
+      "SKILL.md",
+      "AGENTS.md",
+      "CLAUDE.md",
+      "*.sh",
+      "*.bash",
+      "*.ps1",
+      "*.py",
+      "*.js",
+      "*.ts",
+      "*.yml",
+      "*.yaml",
+      "*.json"
+    ],
+    "pattern": "https?://(?:raw\\.githubusercontent\\.com|gist\\.githubusercontent\\.com|pastebin\\.com)/[^\\s\"'`)]+",
+    "exclude_guard": "raw\\.githubusercontent\\.com/[^/\\s]+/[^/\\s]+/[0-9a-f]{40}/",
+    "capability_provides": ["supply_chain_drift"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is the fetched script or instruction file pinned to an immutable 40-char commit SHA and checksum?",
+      "Can the content be vendored locally instead of fetched at runtime?"
+    ],
+    "remediation_hint": "Vendor required files locally or pin URLs to an immutable commit SHA with SHA-256 verification."
+  }
+]

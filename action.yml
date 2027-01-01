@@ -1,0 +1,170 @@
+name: "AppSec Skills Suite Scan"
+description: "Run deterministic offline rule-pack scanning and emit OASIS SARIF 2.1.0 with optional baseline, diff, and severity gating."
+author: "VyxorDev"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  target:
+    description: "Repository or subdirectory path to scan."
+    required: false
+    default: "."
+  packs:
+    description: "Comma-separated rule packs to run (empty = auto-profile via target_profiler.py)."
+    required: false
+    default: ""
+  baseline:
+    description: "Optional path to a baseline JSON file (fp_v1) to suppress known findings."
+    required: false
+    default: ""
+  diff-ref:
+    description: "Optional git ref (e.g. origin/main, HEAD~1) to restrict findings to changed lines."
+    required: false
+    default: ""
+  include-tests:
+    description: "Include test/spec files normally skipped by default ('true' or 'false')."
+    required: false
+    default: "false"
+  fail-on:
+    description: "Exit non-zero if any active finding meets or exceeds this severity (none, low, medium, high, critical)."
+    required: false
+    default: "high"
+  sarif-output:
+    description: "Output path for the generated SARIF 2.1.0 file."
+    required: false
+    default: "appsec-results.sarif"
+  python-version:
+    description: "Python version to configure via actions/setup-python."
+    required: false
+    default: "3.11"
+
+outputs:
+  sarif-path:
+    description: "Path to the emitted SARIF 2.1.0 report."
+    value: ${{ steps.scan.outputs.sarif-path }}
+  finding-count:
+    description: "Number of active (non-suppressed) findings."
+    value: ${{ steps.scan.outputs.finding-count }}
+  suppressed-count:
+    description: "Number of suppressed findings (inline, baseline, or known)."
+    value: ${{ steps.scan.outputs.suppressed-count }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Run AppSec scan and export SARIF 2.1.0
+      id: scan
+      shell: bash
+      env:
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_PACKS: ${{ inputs.packs }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_DIFF_REF: ${{ inputs.diff-ref }}
+        INPUT_INCLUDE_TESTS: ${{ inputs.include-tests }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_SARIF_OUTPUT: ${{ inputs.sarif-output }}
+        ACTION_ROOT: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        python - <<'PY'
+        import json
+        import os
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+
+        action_root = Path(os.environ["ACTION_ROOT"]).resolve()
+        target = os.environ["INPUT_TARGET"]
+        packs = os.environ["INPUT_PACKS"].strip()
+        baseline = os.environ["INPUT_BASELINE"].strip()
+        diff_ref = os.environ["INPUT_DIFF_REF"].strip()
+        include_tests = os.environ["INPUT_INCLUDE_TESTS"].strip().lower() == "true"
+        fail_on = os.environ["INPUT_FAIL_ON"].strip().lower() or "high"
+        sarif_output = os.environ["INPUT_SARIF_OUTPUT"].strip() or "appsec-results.sarif"
+
+        allowed_fail_on = {"none", "low", "medium", "high", "critical"}
+        if fail_on not in allowed_fail_on:
+            print(f"ERROR: invalid fail-on value {fail_on!r}", file=sys.stderr)
+            raise SystemExit(1)
+
+        with tempfile.TemporaryDirectory(prefix="appsec-action-") as tmp:
+            tmp_dir = Path(tmp)
+            candidates_path = tmp_dir / "candidates.json"
+            findings_path = tmp_dir / "findings.json"
+            plan_path = tmp_dir / "audit-plan.json"
+
+            cmd = [
+                sys.executable,
+                str(action_root / "shared" / "scan_rules.py"),
+                "--repo", target,
+                "--out", str(candidates_path),
+                "--emit-findings", str(findings_path),
+                "--fail-on", fail_on,
+            ]
+            if packs:
+                cmd.extend(["--packs", packs])
+            else:
+                prof = subprocess.run(
+                    [
+                        sys.executable,
+                        str(action_root / "shared" / "target_profiler.py"),
+                        "--repo", target,
+                        "--out", str(plan_path),
+                    ],
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                if prof.returncode != 0:
+                    print(prof.stderr or prof.stdout, file=sys.stderr)
+                    raise SystemExit(prof.returncode)
+                cmd.extend(["--packs", "auto", "--plan", str(plan_path)])
+
+            if baseline:
+                cmd.extend(["--baseline", baseline])
+            if diff_ref:
+                cmd.extend(["--diff", diff_ref])
+            if include_tests:
+                cmd.append("--include-tests")
+
+            scan_proc = subprocess.run(cmd, check=False)
+            if scan_proc.returncode not in (0, 2):
+                raise SystemExit(scan_proc.returncode)
+
+            data = json.loads(candidates_path.read_text(encoding="utf-8"))
+            finding_count = int(data.get("candidate_count", 0))
+            suppressed_count = int(data.get("suppressed_count", 0))
+
+            sarif_proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(action_root / "shared" / "export_sarif.py"),
+                    "--input", str(findings_path),
+                    "--output", sarif_output,
+                ],
+                check=False,
+            )
+            if sarif_proc.returncode != 0:
+                raise SystemExit(sarif_proc.returncode)
+
+            gh_out = os.environ.get("GITHUB_OUTPUT")
+            if gh_out:
+                with open(gh_out, "a", encoding="utf-8") as fh:
+                    fh.write(f"sarif-path={sarif_output}\n")
+                    fh.write(f"finding-count={finding_count}\n")
+                    fh.write(f"suppressed-count={suppressed_count}\n")
+
+            if scan_proc.returncode == 2:
+                print(
+                    f"::error::AppSec scan found active findings meeting fail-on threshold '{fail_on}' "
+                    f"(count={finding_count})."
+                )
+                raise SystemExit(2)
+        PY

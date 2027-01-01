@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Requires Python 3.11+ and git (zero external dependencies)"
 metadata:
   author: "VyxorDev"
-  version: "2.1.0"
+  version: "2.2.0"
 ---
 
 # audit-worktree
