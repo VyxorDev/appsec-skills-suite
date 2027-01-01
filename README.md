@@ -70,20 +70,26 @@ Or copy `skills/<skill-name>/` into:
 
 Requires **Python 3.11+** and `git`. Zero external `pip` dependencies.
 
-## Quickstart
+## Quickstart (`v2.6.0` Unified CLI)
 
 ```bash
-# Run all 10 automated suites (AAIF, schema/SARIF, 7 skills, parity, E2E pipeline)
+# Editable install (zero runtime dependencies, Python 3.11+)
+pip install -e .
+
+# Inspect all 25 engine modules & environment health
+appsec list
+appsec doctor
+
+# Run scanners from anywhere
+appsec scan --repo . --fail-on high
+appsec secrets --repo . --fail-on high
+appsec posture --repo .
+
+# Start stdio JSON-RPC 2.0 MCP server (also available as `appsec mcp-serve`)
+appsec-mcp
+
+# Run all 30 automated eval suites (AAIF, schema/SARIF, 7 skills, CLI, E2E pipeline)
 python run_all_evals.py
-
-# Profile any target repo and generate exact next commands
-python shared/target_profiler.py --repo <target_repo> --out audit_out/audit-plan.json
-
-# Export GitHub Code Scanning SARIF 2.1.0
-python shared/export_sarif.py --input audit_out/findings-scrubbed.json --output audit_out/report.sarif
-
-# Verify paired rule regression matrix (Precision / Recall)
-python evals/regression/run_evals.py
 ```
 
 ## GitHub Actions (SARIF 2.1.0)

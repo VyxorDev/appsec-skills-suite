@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=65.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "appsec-skills-suite"
+version = "2.6.0"
+description = "Zero-dependency AppSec, AI supply-chain, AST taint, CycloneDX 1.7 BOM, and MCP security platform"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = []
+authors = [
+    { name = "VyxorDev" },
+]
+keywords = [
+    "appsec",
+    "security",
+    "sast",
+    "sarif",
+    "mcp",
+    "sbom",
+    "cyclonedx",
+    "supply-chain",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+]
+
+[project.urls]
+Homepage = "https://github.com/VyxorDev/appsec-skills-suite"
+Repository = "https://github.com/VyxorDev/appsec-skills-suite"
+Issues = "https://github.com/VyxorDev/appsec-skills-suite/issues"
+
+[project.scripts]
+appsec = "appsec:main"
+appsec-mcp = "appsec:main_mcp"
+
+[tool.setuptools]
+py-modules = ["appsec"]
+packages = ["shared", "shared.rule_packs"]
+include-package-data = true
+
+[tool.setuptools.package-data]
+"shared" = ["*.json"]
+"shared.rule_packs" = ["*.json"]

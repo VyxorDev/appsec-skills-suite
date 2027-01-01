@@ -57,7 +57,7 @@ def main() -> int:
 
         bom = json.loads(raw1)
         assert bom["bomFormat"] == "CycloneDX" and bom["specVersion"] == "1.7"
-        assert bom["metadata"]["tools"]["components"][0]["version"] == "2.5.0"
+        assert bom["metadata"]["tools"]["components"][0]["version"] == "2.6.0"
         refs = [c["bom-ref"] for c in bom["components"]]
         assert len(refs) == len(set(refs)) and all(not r.startswith("urn:cdx:") for r in refs)
         names = {c["name"] for c in bom["components"]}
