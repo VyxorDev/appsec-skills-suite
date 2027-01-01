@@ -223,6 +223,30 @@ python shared/autofix.py --repo . --out-patch .tmp/fixes.patch --out-json .tmp/f
 python shared/generate_threat_model.py --repo . --out-md .tmp/threat-model.md --out-json .tmp/threat-model.json
 ```
 
+## Enterprise Complete Additions (`v2.5.0`)
+
+```bash
+# Policy-as-Code (.appsec.toml) & rich multi-run SARIF 2.1.0
+python shared/scan_rules.py --repo . --policy .appsec.toml --out .tmp/scan.json --emit-findings .tmp/findings.json
+python shared/export_sarif.py --input .tmp/findings.json --output .tmp/report.sarif --category appsec-suite
+
+# Zero-click AI IDE / repo-open backdoor scanner
+python shared/audit_agent_configs.py --repo . --fail-on high --out .tmp/ide.json
+
+# Context-aware secrets + Shannon entropy scanner (strictly redacted)
+python shared/scan_secrets.py --repo . --staged --fail-on high --out .tmp/secrets.json
+
+# Deterministic CycloneDX 1.7 AI/ML-BOM
+python shared/generate_aibom.py --repo . --deterministic --out .tmp/aibom.cdx.json
+
+# Deep GitHub Actions supply-chain & pwn-request auditor
+python shared/audit_workflows.py --repo . --fail-on high --out .tmp/workflows.json
+
+# Cryptographic self-integrity manifest (SHA256SUMS)
+python scripts/build_checksums.py --write
+python scripts/build_checksums.py --verify
+```
+
 ## Scope & Non-Goals
 
 - Strictly for **defensive engineering, QA, and authorized security auditing**.

@@ -18,3 +18,17 @@
   entry: python shared/check_deps.py --repo . --fail-on high
   language: system
   pass_filenames: false
+
+- id: appsec-secrets
+  name: AppSec Staged Secrets & Entropy Scan
+  description: Scan staged git changes for provider credentials and high-entropy secret literals (redacted output).
+  entry: python shared/scan_secrets.py --repo . --staged --fail-on high
+  language: system
+  pass_filenames: false
+
+- id: appsec-agent-configs
+  name: AppSec Zero-Click AI IDE Config Audit
+  description: Audit repo AI IDE/agent configs offline for auto-executing hooks, autoApprove, and proxy hijacking.
+  entry: python shared/audit_agent_configs.py --repo . --fail-on high
+  language: system
+  pass_filenames: false

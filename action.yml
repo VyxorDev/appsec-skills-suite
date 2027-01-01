@@ -34,6 +34,10 @@ inputs:
     description: "Output path for the generated SARIF 2.1.0 file."
     required: false
     default: "appsec-results.sarif"
+  category:
+    description: "SARIF automationDetails.id category for multi-run Code Scanning safety."
+    required: false
+    default: "appsec-skills-suite"
   python-version:
     description: "Python version to configure via actions/setup-python."
     required: false
@@ -69,6 +73,7 @@ runs:
         INPUT_INCLUDE_TESTS: ${{ inputs.include-tests }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_SARIF_OUTPUT: ${{ inputs.sarif-output }}
+        INPUT_CATEGORY: ${{ inputs.category }}
         ACTION_ROOT: ${{ github.action_path }}
       run: |
         set -euo pipefail
@@ -88,6 +93,7 @@ runs:
         include_tests = os.environ["INPUT_INCLUDE_TESTS"].strip().lower() == "true"
         fail_on = os.environ["INPUT_FAIL_ON"].strip().lower() or "high"
         sarif_output = os.environ["INPUT_SARIF_OUTPUT"].strip() or "appsec-results.sarif"
+        category = os.environ["INPUT_CATEGORY"].strip() or "appsec-skills-suite"
 
         allowed_fail_on = {"none", "low", "medium", "high", "critical"}
         if fail_on not in allowed_fail_on:
@@ -148,6 +154,7 @@ runs:
                     str(action_root / "shared" / "export_sarif.py"),
                     "--input", str(findings_path),
                     "--output", sarif_output,
+                    "--category", category,
                 ],
                 check=False,
             )

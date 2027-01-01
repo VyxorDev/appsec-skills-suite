@@ -32,6 +32,12 @@ SUITES: tuple[tuple[str, list[str]], ...] = (
     ("provenance-and-vex", [sys.executable, "evals/provenance-vex/run_evals.py"]),
     ("posture-and-licenses", [sys.executable, "evals/posture-licenses/run_evals.py"]),
     ("safe-autofix", [sys.executable, "evals/autofix/run_evals.py"]),
+    ("policy-and-rich-sarif", [sys.executable, "evals/policy/run_evals.py"]),
+    ("agent-configs", [sys.executable, "evals/agent-configs/run_evals.py"]),
+    ("secrets-engine", [sys.executable, "evals/secrets/run_evals.py"]),
+    ("aibom-cdx17", [sys.executable, "evals/aibom/run_evals.py"]),
+    ("gha-workflows", [sys.executable, "evals/workflows/run_evals.py"]),
+    ("self-integrity", [sys.executable, "evals/integrity/run_evals.py"]),
     ("standalone-install", [sys.executable, "evals/standalone/run_evals.py"]),
     ("e2e-pipeline", [sys.executable, "evals/e2e/run_pipeline_eval.py"]),
 )

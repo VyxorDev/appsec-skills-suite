@@ -4,79 +4,133 @@
     "title": "Direct HTML sink (dangerouslySetInnerHTML / innerHTML / outerHTML)",
     "category": "xss",
     "default_severity": "medium",
-    "file_globs": ["*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs"],
+    "file_globs": [
+      "*.js",
+      "*.jsx",
+      "*.ts",
+      "*.tsx",
+      "*.mjs"
+    ],
     "pattern": "(?:dangerouslySetInnerHTML|\\.(?:innerHTML|outerHTML)\\s*=|document\\.write\\s*\\()",
     "exclude_guard": "(?:DOMPurify|sanitizeHtml|sanitize\\s*\\()",
-    "capability_provides": ["xss_reflected"],
-    "capability_requires": ["anonymous_access"],
+    "capability_provides": [
+      "xss_reflected"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
     "triage_questions": [
       "Does untrusted or API-sourced data flow into the HTML sink?",
       "Is the HTML sanitized with a maintained sanitizer (e.g. DOMPurify) first?"
     ],
-    "remediation_hint": "Prefer text rendering (textContent / React JSX) or sanitize HTML with DOMPurify."
+    "remediation_hint": "Prefer text rendering (textContent / React JSX) or sanitize HTML with DOMPurify.",
+    "cwe": "CWE-79"
   },
   {
     "id": "JS-EVAL-001",
     "title": "Dynamic code execution via eval or new Function",
     "category": "code-injection",
     "default_severity": "high",
-    "file_globs": ["*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs", "*.cjs"],
+    "file_globs": [
+      "*.js",
+      "*.jsx",
+      "*.ts",
+      "*.tsx",
+      "*.mjs",
+      "*.cjs"
+    ],
     "pattern": "(?:\\beval\\s*\\(|\\bnew\\s+Function\\s*\\()",
     "exclude_guard": null,
-    "capability_provides": ["rce"],
-    "capability_requires": ["authenticated_user"],
+    "capability_provides": [
+      "rce"
+    ],
+    "capability_requires": [
+      "authenticated_user"
+    ],
     "triage_questions": [
       "Can external input reach the evaluated string?",
       "Can this be replaced with JSON.parse or an explicit dispatch map?"
     ],
-    "remediation_hint": "Avoid eval/new Function and parse structured data explicitly."
+    "remediation_hint": "Avoid eval/new Function and parse structured data explicitly.",
+    "cwe": "CWE-94"
   },
   {
     "id": "JS-CMD-001",
     "title": "child_process shell execution sink",
     "category": "command-injection",
     "default_severity": "high",
-    "file_globs": ["*.js", "*.ts", "*.mjs", "*.cjs"],
+    "file_globs": [
+      "*.js",
+      "*.ts",
+      "*.mjs",
+      "*.cjs"
+    ],
     "pattern": "(?:\\bchild_process\\b|\\b(?:execSync|execFile|execFileSync|spawn|spawnSync)\\s*\\(|\\bcp\\s*\\.\\s*exec\\s*\\()",
     "exclude_guard": "(?:execFile|spawnSync)\\s*\\([^,]+,\\s*\\[",
-    "capability_provides": ["rce"],
-    "capability_requires": ["authenticated_user"],
+    "capability_provides": [
+      "rce"
+    ],
+    "capability_requires": [
+      "authenticated_user"
+    ],
     "triage_questions": [
       "Is the command string constructed dynamically with external input?",
       "Can exec/execSync be replaced with execFile or spawn with an argv array?"
     ],
-    "remediation_hint": "Use execFile/spawn with an argument array and shell: false."
+    "remediation_hint": "Use execFile/spawn with an argument array and shell: false.",
+    "cwe": "CWE-78"
   },
   {
     "id": "JS-POSTMSG-001",
     "title": "postMessage wildcard targetOrigin or unchecked message listener",
     "category": "postmessage-misconfig",
     "default_severity": "medium",
-    "file_globs": ["*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs"],
+    "file_globs": [
+      "*.js",
+      "*.jsx",
+      "*.ts",
+      "*.tsx",
+      "*.mjs"
+    ],
     "pattern": "(?:postMessage\\s*\\([^,]+,\\s*[\"']\\*[\"']|addEventListener\\s*\\(\\s*[\"']message[\"'])",
     "exclude_guard": "(?:event\\.origin\\s*===|e\\.origin\\s*===|ALLOWED_ORIGINS)",
-    "capability_provides": ["leak_session_token"],
-    "capability_requires": ["anonymous_access"],
+    "capability_provides": [
+      "leak_session_token"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
     "triage_questions": [
       "Does postMessage send sensitive tokens or state with targetOrigin '*'?",
       "Does the message event listener validate event.origin against an exact allowlist?"
     ],
-    "remediation_hint": "Specify an explicit targetOrigin and validate event.origin before trusting data."
+    "remediation_hint": "Specify an explicit targetOrigin and validate event.origin before trusting data.",
+    "cwe": "CWE-346"
   },
   {
     "id": "JS-TLS-001",
     "title": "TLS certificate verification disabled (rejectUnauthorized: false)",
     "category": "tls-verification-disabled",
     "default_severity": "medium",
-    "file_globs": ["*.js", "*.ts", "*.mjs", "*.cjs"],
+    "file_globs": [
+      "*.js",
+      "*.ts",
+      "*.mjs",
+      "*.cjs"
+    ],
     "pattern": "rejectUnauthorized\\s*:\\s*false",
     "exclude_guard": null,
-    "capability_provides": ["auth_bypass"],
-    "capability_requires": ["anonymous_access"],
+    "capability_provides": [
+      "auth_bypass"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
     "triage_questions": [
       "Is TLS verification disabled on a production HTTP/HTTPS client?",
       "Can a custom CA bundle be configured instead of disabling verification?"
     ],
-    "remediation_hint": "Remove rejectUnauthorized: false and trust only explicit CA certificates."
+    "remediation_hint": "Remove rejectUnauthorized: false and trust only explicit CA certificates.",
+    "cwe": "CWE-295"
   }
 ]

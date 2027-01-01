@@ -23,13 +23,19 @@
     ],
     "pattern": "[\\u202A-\\u202E\\u2066-\\u2069\\u200B-\\u200D\\uFEFF\\U000E0000-\\U000E007F]",
     "exclude_guard": null,
-    "capability_provides": ["prompt_injection"],
-    "capability_requires": ["anonymous_access"],
+    "capability_provides": [
+      "prompt_injection"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
     "triage_questions": [
       "Are these invisible or bidi-override characters intentional localization markers?",
       "Could hidden Unicode tag or zero-width characters conceal instructions from human reviewers?"
     ],
-    "remediation_hint": "Remove hidden bidi, zero-width, mid-file BOM, and Unicode tag characters; keep only a single optional UTF-8 BOM at byte offset 0."
+    "remediation_hint": "Remove hidden bidi, zero-width, mid-file BOM, and Unicode tag characters; keep only a single optional UTF-8 BOM at byte offset 0.",
+    "cwe": "CWE-94",
+    "owasp_agentic": "ASI01"
   },
   {
     "id": "AGENT-SH-001",
@@ -54,13 +60,19 @@
     ],
     "pattern": "(?i)(?:\\b(?:curl|wget)\\b[^\\n|]*\\|\\s*(?:sudo\\s+)?(?:ba|z)?sh\\b|\\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\\b[^\\n|]*\\|\\s*(?:iex|Invoke-Expression)\\b)",
     "exclude_guard": null,
-    "capability_provides": ["rce"],
-    "capability_requires": ["anonymous_access"],
+    "capability_provides": [
+      "rce"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
     "triage_questions": [
       "Does this command download and execute remote code without integrity verification?",
       "Can it be replaced with a pinned package install or checksum-verified download?"
     ],
-    "remediation_hint": "Download artifacts pinned by version/commit, verify SHA-256 checksums before execution, and avoid piping remote output directly to a shell."
+    "remediation_hint": "Download artifacts pinned by version/commit, verify SHA-256 checksums before execution, and avoid piping remote output directly to a shell.",
+    "cwe": "CWE-78",
+    "owasp_agentic": "ASI04"
   },
   {
     "id": "AGENT-ENC-001",
@@ -82,13 +94,19 @@
     ],
     "pattern": "(?i)(?:base64\\s+(?:-d|--decode)\\b[^\\n|]*\\|\\s*(?:sudo\\s+)?(?:(?:ba|z)?sh|python3?)\\b|eval\\s+[\"']?\\$\\([^\\n)]*base64[^\\n)]*\\)|\\bexec\\s*\\([^\\n)]*base64\\.(?:b64decode|decodebytes)\\s*\\(|\\s-(?:e|enc|encodedcommand)\\s+[A-Za-z0-9+/=]{16,}|FromBase64String\\s*\\([^\\n]*\\|\\s*(?:iex|Invoke-Expression)\\b)",
     "exclude_guard": null,
-    "capability_provides": ["rce"],
-    "capability_requires": ["anonymous_access"],
+    "capability_provides": [
+      "rce"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
     "triage_questions": [
       "Is the encoded payload dynamically decoded and executed at runtime?",
       "Can the underlying command be written in plain auditable source code instead?"
     ],
-    "remediation_hint": "Remove decode-and-execute wrappers and commit readable, reviewable source code instead of base64-encoded commands."
+    "remediation_hint": "Remove decode-and-execute wrappers and commit readable, reviewable source code instead of base64-encoded commands.",
+    "cwe": "CWE-506",
+    "owasp_agentic": "ASI04"
   },
   {
     "id": "AGENT-CRED-001",
@@ -110,13 +128,19 @@
     ],
     "pattern": "(?:(?:~|\\$HOME|%USERPROFILE%)?[/\\\\]?\\.ssh[/\\\\]id_(?:rsa|ed25519|ecdsa)|\\.aws[/\\\\]credentials|\\.kube[/\\\\]config|\\.npmrc\\b|(?:Chrome|Edge|Brave|Chromium)[/\\\\][^\\n]*(?:Login Data|Local State)|Firefox[/\\\\][^\\n]*(?:logins\\.json|key4\\.db)|\\b(?:logins\\.json|key4\\.db|Login Data)\\b)",
     "exclude_guard": null,
-    "capability_provides": ["leak_session_token"],
-    "capability_requires": ["authenticated_user"],
+    "capability_provides": [
+      "leak_session_token"
+    ],
+    "capability_requires": [
+      "authenticated_user"
+    ],
     "triage_questions": [
       "Does this skill script or MCP server legitimately need direct access to local keys, tokens, or browser databases?",
       "Could this path be exfiltrated or leaked into model context?"
     ],
-    "remediation_hint": "Do not read local SSH keys, cloud credentials, or browser profiles from agent skills; use explicit scoped tokens or OS secret prompts."
+    "remediation_hint": "Do not read local SSH keys, cloud credentials, or browser profiles from agent skills; use explicit scoped tokens or OS secret prompts.",
+    "cwe": "CWE-522",
+    "owasp_agentic": "ASI03"
   },
   {
     "id": "AGENT-NET-001",
@@ -139,12 +163,18 @@
     ],
     "pattern": "https?://(?:raw\\.githubusercontent\\.com|gist\\.githubusercontent\\.com|pastebin\\.com)/[^\\s\"'`)]+",
     "exclude_guard": "raw\\.githubusercontent\\.com/[^/\\s]+/[^/\\s]+/[0-9a-f]{40}/",
-    "capability_provides": ["supply_chain_drift"],
-    "capability_requires": ["anonymous_access"],
+    "capability_provides": [
+      "supply_chain_drift"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
     "triage_questions": [
       "Is the fetched script or instruction file pinned to an immutable 40-char commit SHA and checksum?",
       "Can the content be vendored locally instead of fetched at runtime?"
     ],
-    "remediation_hint": "Vendor required files locally or pin URLs to an immutable commit SHA with SHA-256 verification."
+    "remediation_hint": "Vendor required files locally or pin URLs to an immutable commit SHA with SHA-256 verification.",
+    "cwe": "CWE-829",
+    "owasp_agentic": "ASI04"
   }
 ]

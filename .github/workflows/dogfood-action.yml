@@ -27,6 +27,13 @@ jobs:
           fail-on: high
           sarif-output: dogfood-results.sarif
 
+      - name: Verify workflows, IDE configs, secrets, and SHA256SUMS
+        run: |
+          python shared/audit_workflows.py --repo . --fail-on high
+          python shared/audit_agent_configs.py --repo . --fail-on high
+          python shared/scan_secrets.py --repo . --fail-on high
+          python scripts/build_checksums.py --verify
+
       - name: Upload SARIF 2.1.0 report
         if: always()
         uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3

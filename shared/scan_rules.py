@@ -19,6 +19,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from comment_stripper import strip_comments_preserve_lines  # noqa: E402
+from policy_loader import load_policy  # noqa: E402
 
 SCHEMA_VERSION = "0.2.0"
 RULE_PACKS_DIR = SCRIPT_DIR / "rule_packs"
@@ -620,6 +621,8 @@ def scan_repo(
                         "capability_requires": list(rule.get("capability_requires", [])),
                         "triage_questions": list(rule.get("triage_questions", [])),
                         "remediation_hint": rule.get("remediation_hint", ""),
+                        "cwe": rule.get("cwe", ""),
+                        "owasp_agentic": rule.get("owasp_agentic", ""),
                     }
                 )
                 continue
@@ -677,6 +680,8 @@ def scan_repo(
                             "capability_requires": list(rule.get("capability_requires", [])),
                             "triage_questions": list(rule.get("triage_questions", [])),
                             "remediation_hint": rule.get("remediation_hint", ""),
+                            "cwe": rule.get("cwe", ""),
+                            "owasp_agentic": rule.get("owasp_agentic", ""),
                         }
                     )
                 continue
@@ -738,6 +743,8 @@ def scan_repo(
                         "capability_requires": list(rule.get("capability_requires", [])),
                         "triage_questions": list(rule.get("triage_questions", [])),
                         "remediation_hint": rule.get("remediation_hint", ""),
+                        "cwe": rule.get("cwe", ""),
+                        "owasp_agentic": rule.get("owasp_agentic", ""),
                     }
                 )
 
@@ -747,34 +754,39 @@ def scan_repo(
 def _to_findings(candidates: list[dict[str, Any]], repo_name: str) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for idx, c in enumerate(candidates, start=1):
-        records.append(
-            {
-                "schema_version": "0.1.0",
-                "id": f"RULE-{idx:04d}",
-                "title": f"[{c['rule_id']}] {c['title']} ({c['file']})",
-                "skill_source": "scan-rules",
-                "category": c["category"],
-                "severity": c["severity"],
-                "confidence": "low",
-                "status": "lead",
-                "target": {
-                    "repo": repo_name,
-                    "commit": "",
-                    "file": c["file"],
-                    "line_start": c["line_start"],
-                    "line_end": c["line_end"],
-                    "symbol": c["symbol"],
-                },
-                "evidence": {
-                    "summary": f"Rule {c['rule_id']} matched at {c['file']}:{c['line_start']}. Hint: {c['remediation_hint']}",
-                    "repro_command": None,
-                    "observed_output": None,
-                    "patch_reference": None,
-                },
-                "chain_links": [],
-                "scrubbed": False,
-            }
-        )
+        rec: dict[str, Any] = {
+            "schema_version": "0.1.0",
+            "id": f"RULE-{idx:04d}",
+            "title": f"[{c['rule_id']}] {c['title']} ({c['file']})",
+            "skill_source": "scan-rules",
+            "category": c["category"],
+            "severity": c["severity"],
+            "confidence": "low",
+            "status": "lead",
+            "target": {
+                "repo": repo_name,
+                "commit": "",
+                "file": c["file"],
+                "line_start": c["line_start"],
+                "line_end": c["line_end"],
+                "symbol": c["symbol"],
+            },
+            "evidence": {
+                "summary": f"Rule {c['rule_id']} matched at {c['file']}:{c['line_start']}. Hint: {c['remediation_hint']}",
+                "repro_command": None,
+                "observed_output": None,
+                "patch_reference": None,
+            },
+            "chain_links": [],
+            "scrubbed": False,
+        }
+        if c.get("cwe"):
+            rec["cwe"] = c["cwe"]
+        if c.get("owasp_agentic"):
+            rec["owasp_agentic"] = c["owasp_agentic"]
+        if c.get("remediation_hint"):
+            rec["remediation"] = c["remediation_hint"]
+        records.append(rec)
     return records
 
 
@@ -794,11 +806,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--staged", action="store_true", help="Inspect staged git diff (--cached) for pre-commit scanning and PR guard.")
     parser.add_argument(
         "--fail-on",
-        default="none",
+        default=None,
         choices=("none", "low", "medium", "high", "critical"),
-        help="Exit 2 if any active finding has severity >= threshold (default: none).",
+        help="Exit 2 if any active finding has severity >= threshold (default: none or policy fail_on).",
     )
     parser.add_argument("--plan", help="Optional audit-plan.json used when --packs auto.")
+    parser.add_argument("--policy", help="Optional .appsec.toml policy file (auto-loads <repo>/.appsec.toml if present).")
     parser.add_argument("--include-tests", action="store_true", help="Include test/spec files skipped by default.")
     parser.add_argument("--out", required=True, help="Output path for candidates JSON.")
     parser.add_argument("--emit-cards", help="Optional path to write triage-cards.json array.")
@@ -812,8 +825,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     suppressed_list: list[dict[str, Any]] = []
+    policy: dict[str, Any] = {"scan": {"exclude_paths": [], "fail_on": None}, "severity_overrides": {}, "custom_rules": []}
     try:
+        policy_path = Path(args.policy).resolve() if args.policy else (repo / ".appsec.toml")
+        policy = load_policy(policy_path)
         rel_files = _collect_files(repo, args.scope)
+        exclude_globs = policy["scan"]["exclude_paths"]
+        if exclude_globs:
+            rel_files = [r for r in rel_files if not _matches_any_glob(r, exclude_globs)]
         known_fps = _load_known_fps(args.known)
         baseline_fps = _load_baseline_fps(args.baseline)
         diff_lines = None
@@ -822,6 +841,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.staged:
             diff_lines = _compute_diff_changed_lines(repo, args.pr_guard_ref, staged=True)
         rules = _load_rule_packs(args.packs, args.plan)
+        if policy["custom_rules"]:
+            rules.extend(policy["custom_rules"])
         candidates, suppressed = scan_repo(
             repo,
             repo_name,
@@ -833,6 +854,10 @@ def main(argv: list[str] | None = None) -> int:
             diff_lines=diff_lines,
             suppressed_out=suppressed_list,
         )
+        if policy["severity_overrides"]:
+            for c in candidates:
+                if c["rule_id"] in policy["severity_overrides"]:
+                    c["severity"] = policy["severity_overrides"][c["rule_id"]]
         if args.pr_guard_ref is not None or args.staged:
             guard_diff_text = _run_git_diff(repo, args.pr_guard_ref, staged=bool(args.staged))
             candidates.extend(_evaluate_pr_guard(repo_name, guard_diff_text, len(candidates)))
@@ -874,8 +899,9 @@ def main(argv: list[str] | None = None) -> int:
         f"candidates={len(candidates)} suppressed={suppressed} out={out_path}"
     )
 
-    if args.fail_on != "none":
-        threshold = SEVERITY_RANK[args.fail_on]
+    effective_fail_on = args.fail_on if args.fail_on is not None else (policy["scan"]["fail_on"] or "none")
+    if effective_fail_on != "none":
+        threshold = SEVERITY_RANK[effective_fail_on]
         if any(SEVERITY_RANK.get(str(c.get("severity", "info")), 0) >= threshold for c in candidates):
             return 2
     return 0
