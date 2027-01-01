@@ -15,11 +15,11 @@ INCLUDE_FILES = ("action.yml", ".pre-commit-hooks.yaml")
 
 
 def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    data = path.read_bytes()
+    # Normalize CRLF -> LF for UTF-8 text files so SHA256SUMS is identical across Windows/macOS/Linux
+    if b"\x00" not in data:
+        data = data.replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
 
 
 def _collect_entries(root: Path) -> dict[str, str]:
