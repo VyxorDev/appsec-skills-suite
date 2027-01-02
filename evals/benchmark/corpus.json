@@ -257,6 +257,46 @@
       "content": "pub fn peek(slice: &[u8]) -> Option<u8> {\n    slice.first().copied()\n}\n",
       "expected_rules": [],
       "forbidden_rules": ["SYS-UNSAFE-001"]
+    },
+    {
+      "id": "web-ssrf-doctest-fp",
+      "pack": "web_api",
+      "filename": "doc.py",
+      "content": ">>> r = requests.get('https://www.python.org')\n",
+      "expected_rules": [],
+      "forbidden_rules": ["WEB-SSRF-001"]
+    },
+    {
+      "id": "web-redir-relative-fp",
+      "pack": "web_api",
+      "filename": "auth.js",
+      "content": "res.redirect('/login');\n",
+      "expected_rules": [],
+      "forbidden_rules": ["WEB-REDIR-001"]
+    },
+    {
+      "id": "web-path-dirname-fp",
+      "pack": "web_api",
+      "filename": "views.js",
+      "content": "app.set('views', path.join(__dirname, 'views'));\n",
+      "expected_rules": [],
+      "forbidden_rules": ["WEB-PATH-001"]
+    },
+    {
+      "id": "sys-path-const-fp",
+      "pack": "systems_go_rust",
+      "filename": "fileserver.go",
+      "content": "package main\nfunc f(workDir string) string { return filepath.Join(workDir, \"data\") }\n",
+      "expected_rules": [],
+      "forbidden_rules": ["SYS-PATH-001"]
+    },
+    {
+      "id": "cli-path-cidr-fp",
+      "pack": "cli_parsers",
+      "filename": "cidr.py",
+      "content": "netaddr, bits = net.split(\"/\")\n",
+      "expected_rules": [],
+      "forbidden_rules": ["CLI-PATH-001"]
     }
   ]
 }

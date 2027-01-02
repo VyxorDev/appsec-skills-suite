@@ -34,7 +34,7 @@
       "*.go",
       "*.rs"
     ],
-    "pattern": "\\.split\\s*\\(\\s*[\"']/[\"']\\s*\\)",
+    "pattern": "(?<!\\bnet)(?<!\\bcidr)(?<!\\bsubnet)(?<!\\bnetwork)(?<!\\bstring_network)\\.split\\s*\\(\\s*[\"']/[\"']\\s*\\)",
     "exclude_guard": "(?:replace\\s*\\(\\s*[\"']\\\\\\\\[\"']|PurePosixPath|filepath\\.ToSlash|os\\.path\\.normpath)",
     "capability_provides": [
       "path_traversal"

@@ -31,7 +31,7 @@
       "*.go",
       "*.rs"
     ],
-    "pattern": "(?:filepath\\.Join\\s*\\(|\\bos\\.Open(?:File)?\\s*\\(|std::fs::File::open\\s*\\(|fs::File::open\\s*\\()",
+    "pattern": "(?:filepath\\.Join\\s*\\((?!\\s*[A-Za-z_]\\w*\\s*,\\s*\"[^\"'{$]+\"(?:\\s*,\\s*\"[^\"'{$]+\")*\\s*\\))|\\bos\\.Open(?:File)?\\s*\\(|std::fs::File::open\\s*\\(|fs::File::open\\s*\\()",
     "exclude_guard": "(?:filepath\\.Clean|filepath\\.Rel|canonicalize|starts_with\\s*\\(|is_relative_to)",
     "capability_provides": [
       "path_traversal"

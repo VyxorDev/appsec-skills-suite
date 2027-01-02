@@ -73,7 +73,7 @@
       "*.jsx",
       "*.tsx"
     ],
-    "pattern": "(?:requests\\.(?:get|post|put|request)|httpx\\.(?:get|post|AsyncClient)|urllib\\.request\\.urlopen|fetch|axios\\.(?:get|post))\\s*\\(",
+    "pattern": "(?:requests\\.(?:get|post|put|request)|httpx\\.(?:get|post|AsyncClient)|urllib\\.request\\.urlopen|fetch|axios\\.(?:get|post))\\s*\\((?!\\s*(?:[\"'][A-Z]+[\"']\\s*,\\s*)?[\"']https?://[^\"'\\s{]+[\"'])",
     "exclude_guard": "(?:allowlist|is_safe_url|validate_url|ALLOWED_HOSTS)",
     "capability_provides": [
       "ssrf_internal"
@@ -124,7 +124,7 @@
       "*.ts",
       "*.go"
     ],
-    "pattern": "(?:os\\.path\\.join|path\\.join|send_file|FileResponse)\\s*\\(",
+    "pattern": "(?:os\\.path\\.join|path\\.join|send_file|FileResponse)\\s*\\((?!\\s*(?:__dirname|os\\.path\\.dirname\\s*\\(\\s*__file__\\s*\\))\\s*,\\s*[\"'][^\"'{$]+[\"']\\s*\\))",
     "exclude_guard": "(?:validate_safe_path|is_relative_to|commonpath|basename|resolve\\s*\\()",
     "capability_provides": [
       "path_traversal"
@@ -150,7 +150,7 @@
       "*.js",
       "*.ts"
     ],
-    "pattern": "(?:RedirectResponse|res\\.redirect|flask\\.redirect|HttpResponseRedirect)\\s*\\(",
+    "pattern": "(?:RedirectResponse|res\\.redirect|flask\\.redirect|HttpResponseRedirect)\\s*\\((?!\\s*[\"']/(?!/))",
     "exclude_guard": "(?:ALLOWED_REDIRECT|is_safe_redirect|url_has_allowed_host)",
     "capability_provides": [
       "open_redirect"
