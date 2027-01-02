@@ -23,7 +23,7 @@ CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
 TRANSFORM_META: dict[str, dict[str, str]] = {
     "py:yaml.safe_load": {
         "confidence": "high",
-        "explanation": "Replaces unsafe yaml.load() with yaml.safe_load() to prevent arbitrary object deserialization.",
+        "explanation": "Replaces unsafe YAML loader call with yaml.safe_load() to prevent arbitrary object deserialization.",
     },
     "py:hashlib.sha256": {
         "confidence": "medium",
