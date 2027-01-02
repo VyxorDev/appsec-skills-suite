@@ -6,12 +6,12 @@
     "url": "https://github.com/VyxorDev/appsec-skills-suite",
     "source": "github"
   },
-  "version": "3.2.0",
+  "version": "3.3.0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "appsec-skills-suite",
-      "version": "3.2.0",
+      "version": "3.3.0",
       "transport": {
         "type": "stdio"
       },

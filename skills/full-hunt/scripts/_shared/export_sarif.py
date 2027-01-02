@@ -23,7 +23,7 @@ from validate_finding import DEFAULT_SCHEMA_PATH, load_json, validate_finding  #
 
 SARIF_SCHEMA_URI = "https://json.schemastore.org/sarif-2.1.0.json"
 TOOL_NAME = "appsec-skills-suite"
-TOOL_VERSION = "3.2.0"
+TOOL_VERSION = "3.3.0"
 TOOL_INFO_URI = "https://github.com/VyxorDev/appsec-skills-suite"
 
 CONFIDENCE_RANK: dict[str, int] = {"low": 1, "medium": 2, "high": 3}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified zero-dependency CLI entrypoint for VyxorDev/appsec-skills-suite (v3.2.0).
+"""Unified zero-dependency CLI entrypoint for VyxorDev/appsec-skills-suite (v3.3.0).
 
 Uses lazy dispatch so startup (`--help`, `--version`, `list`) never eagerly imports
 the 29 underlying engine modules.
@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-VERSION = "3.2.0"
+VERSION = "3.3.0"
 APP_NAME = "appsec-skills-suite"
 
 
