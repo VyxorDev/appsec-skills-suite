@@ -24,6 +24,7 @@ jobs:
         with:
           target: .
           packs: ""
+          baseline: .appsec-baseline.json
           fail-on: high
           sarif-output: dogfood-results.sarif
 

@@ -1,0 +1,243 @@
+{
+  "schema_version": "1.0",
+  "entries": [
+    {
+      "fingerprint": "fp_v1:f5ad3342c2151f0f22d91eb5a13b296636c3b6c857bedc7499550c3732aab703",
+      "rule_id": "CLI-UTF8-001",
+      "file": "appsec.py",
+      "line": 259,
+      "snippet_hash": "350eb2b786a688cb"
+    },
+    {
+      "fingerprint": "fp_v1:1e2db53b6c302618909651d9507daadf1ba20b71e5d2aeb0abac7dec618b8a91",
+      "rule_id": "CLI-UTF8-001",
+      "file": "appsec.py",
+      "line": 268,
+      "snippet_hash": "6ed4d2b5af0306c8"
+    },
+    {
+      "fingerprint": "fp_v1:7d51c36a72df3bd8c9334657a6e576e25bd4dd4620096de1685afcd7ff036e32",
+      "rule_id": "CLI-UTF8-001",
+      "file": "scripts/build_bundle.py",
+      "line": 124,
+      "snippet_hash": "09c3a322feaa147d"
+    },
+    {
+      "fingerprint": "fp_v1:b62cc6062fc8b4ff3d2fdd1b455d32ca4dec524a62be3d5ef8f3eff632485230",
+      "rule_id": "CLI-READ-001",
+      "file": "scripts/build_checksums.py",
+      "line": 18,
+      "snippet_hash": "7b49c5e88044a39b"
+    },
+    {
+      "fingerprint": "fp_v1:8576d0a14c79013c8569f5e0e75214dead205e7e5bf0cd0a432a37e37a6020c2",
+      "rule_id": "CLI-UTF8-001",
+      "file": "scripts/build_checksums.py",
+      "line": 61,
+      "snippet_hash": "e85093719be0a21f"
+    },
+    {
+      "fingerprint": "fp_v1:c578df5480c8e0cad9fda9e9c42672ec713401659916750f6799c69fbe278b6f",
+      "rule_id": "CLI-READ-001",
+      "file": "shared/audit_agent_configs.py",
+      "line": 516,
+      "snippet_hash": "121922dadccc3ba7"
+    },
+    {
+      "fingerprint": "fp_v1:fa1c63478a38a15067a8511a3863123ee32a6d26869c1cb41d2c4afe9fb3545f",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/check_gates.py",
+      "line": 18,
+      "snippet_hash": "4f1562da3c5ab00c"
+    },
+    {
+      "fingerprint": "fp_v1:5fa66ca31141f8c4cdc3ffb2ae2ad899c65df4fa5120d08e8c26e4bf647806a4",
+      "rule_id": "CLI-READ-001",
+      "file": "shared/comment_stripper.py",
+      "line": 165,
+      "snippet_hash": "5976b0e5aa6c162f"
+    },
+    {
+      "fingerprint": "fp_v1:3a2d45bea3f43283b9841b2b08071d397b517e28acd352dcc1ae0ba2ed96f56d",
+      "rule_id": "CLI-PATH-001",
+      "file": "shared/dep_reachability.py",
+      "line": 115,
+      "snippet_hash": "3fdbc2fb18982ffe"
+    },
+    {
+      "fingerprint": "fp_v1:7776a1b40ba652d85b8af635c188f522d308dae79405fab8ff1470b6ea0163eb",
+      "rule_id": "CLI-READ-001",
+      "file": "shared/mcp_audit.py",
+      "line": 781,
+      "snippet_hash": "818b07a0e41deca4"
+    },
+    {
+      "fingerprint": "fp_v1:6fb40388174b4042adb772d03be80666666c1fb1920f137bb9abc5608e005b93",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/mcp_server.py",
+      "line": 413,
+      "snippet_hash": "d0b5c25eff8d95ef"
+    },
+    {
+      "fingerprint": "fp_v1:70a004ea4d20348f678d72a98392714ad5731ade1022ee9608af45c564e81ac9",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/scan_rules.py",
+      "line": 369,
+      "snippet_hash": "85c12ee38ac4bebe"
+    },
+    {
+      "fingerprint": "fp_v1:f2e0f9f06c87a56af65c631e3b4391dfeaec375d8d94a5ea56f539efbebe155a",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/scan_rules.py",
+      "line": 433,
+      "snippet_hash": "bba8b5f2e756e3e5"
+    },
+    {
+      "fingerprint": "fp_v1:6a38a297efdfdbafd7789ebe6f438c7b1413e42687a3ca2184976604f2bb04fd",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/scan_rules.py",
+      "line": 451,
+      "snippet_hash": "ba20f37d70f7b669"
+    },
+    {
+      "fingerprint": "fp_v1:bf72c9bba649f931bc97fe785f2b512db488e13ef9f68a1f77924f3110590116",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/scan_rules.py",
+      "line": 461,
+      "snippet_hash": "9c807350ebcfdf83"
+    },
+    {
+      "fingerprint": "fp_v1:b4e7e974abbc8cc008e508203e7ecac43f71a4e44a35534a6f22a1fb5f436310",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/scan_rules.py",
+      "line": 473,
+      "snippet_hash": "1560b8f89123b5af"
+    },
+    {
+      "fingerprint": "fp_v1:47162be2a09c3b501c085069ac47bfd9c71232a93057d4db6acaa912cfa43687",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/target_profiler.py",
+      "line": 50,
+      "snippet_hash": "0979435ce884ceea"
+    },
+    {
+      "fingerprint": "fp_v1:4bae4d98a00907ca860d5ce8b14794d6d7951ae93735442f1f7d3809f7f7bfcd",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/triage_queue.py",
+      "line": 40,
+      "snippet_hash": "02d7aa65f24d77b2"
+    },
+    {
+      "fingerprint": "fp_v1:46443fad11255f8545ba8a99f17377bf0f540df8e6b4bf634abe1031203b4bb0",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/triage_queue.py",
+      "line": 68,
+      "snippet_hash": "25783cca6fcd175b"
+    },
+    {
+      "fingerprint": "fp_v1:e0bd99f33ef54c40b966295b31fc70d7a22bbb0380133bcf04c9f5899966d5d8",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/triage_queue.py",
+      "line": 98,
+      "snippet_hash": "57ef4417d4b45f4e"
+    },
+    {
+      "fingerprint": "fp_v1:c4ab25eaaaaeeee2fe1c43e5d34aa0418115e5329400aec852d93b6d73281fa0",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/triage_queue.py",
+      "line": 121,
+      "snippet_hash": "7ebb582f308cc79f"
+    },
+    {
+      "fingerprint": "fp_v1:f2ff8bed720ed2208a311990ce1c10afc33ad944a502847aa5bb89a263946fe6",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/triage_queue.py",
+      "line": 272,
+      "snippet_hash": "0879cef05fb103e4"
+    },
+    {
+      "fingerprint": "fp_v1:ddd086466e8bb510df4e5f2ec7bd1675cc955de5693d8e5df8c4bb10b0a39ecb",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/triage_queue.py",
+      "line": 287,
+      "snippet_hash": "a60f0fe595556178"
+    },
+    {
+      "fingerprint": "fp_v1:b87da2cf85b64b81ee9d227e290ab1dfd046c19e66cecd67868790ba0222179d",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/validate_finding.py",
+      "line": 132,
+      "snippet_hash": "4f1562da3c5ab00c"
+    },
+    {
+      "fingerprint": "fp_v1:f9b62d121b995556ca39dd4f53da02b16bd3f9c8ff7e28f8d3757a6d454f9394",
+      "rule_id": "CLI-PATH-001",
+      "file": "skills/audit-worktree/scripts/prepare_worktree.py",
+      "line": 202,
+      "snippet_hash": "47c540795de1bd91"
+    },
+    {
+      "fingerprint": "fp_v1:0ca4f0e47f855002e7061d3ebc199aa5601525b18473ce2218b05a59e147f403",
+      "rule_id": "CLI-UTF8-001",
+      "file": "skills/audit-worktree/scripts/prepare_worktree.py",
+      "line": 365,
+      "snippet_hash": "1ec85ec1a0e61ac1"
+    },
+    {
+      "fingerprint": "fp_v1:f1a0d27d697fb500e9522f722f69fed40863e9b241d0fc23c6972c2adf070e26",
+      "rule_id": "CLI-UTF8-001",
+      "file": "skills/boundary-breaker/scripts/boundary_harness.py",
+      "line": 200,
+      "snippet_hash": "e14c7558c08b344c"
+    },
+    {
+      "fingerprint": "fp_v1:a3b7d2c8f6c40abd4bc77a16344bf1ecaab3b788b569247fc2270b30836a5955",
+      "rule_id": "CLI-UTF8-001",
+      "file": "skills/boundary-breaker/scripts/boundary_harness.py",
+      "line": 323,
+      "snippet_hash": "9c8840660395b1ca"
+    },
+    {
+      "fingerprint": "fp_v1:7b9b9002e4ff07f91e49a03d7200ac9de0739ad75fb42fd99be037ee6024be67",
+      "rule_id": "CLI-UTF8-001",
+      "file": "skills/chain-weaver/scripts/chain_graph.py",
+      "line": 134,
+      "snippet_hash": "1c2ba097f2ebe8d1"
+    },
+    {
+      "fingerprint": "fp_v1:5ccf2df6ed771f9fa793cb271b82ef8c84a0d0b33b9a6fe72000c6d1a21a87a4",
+      "rule_id": "CLI-UTF8-001",
+      "file": "skills/chain-weaver/scripts/chain_graph.py",
+      "line": 456,
+      "snippet_hash": "8ff86dc30ad402a5"
+    },
+    {
+      "fingerprint": "fp_v1:20c7534c24a26bdfff4a84352453436e0d1fa3ca151bfcf7f6fe0c27c4822606",
+      "rule_id": "CLI-UTF8-001",
+      "file": "skills/patch-variant-hunter/scripts/variant_helper.py",
+      "line": 282,
+      "snippet_hash": "74287bff2d6fe902"
+    },
+    {
+      "fingerprint": "fp_v1:11f9f0462aad2e2f42cf51e44ee57250dfa1f2eb3700ce2b7c590b7d6ae97d15",
+      "rule_id": "CLI-UTF8-001",
+      "file": "skills/patch-variant-hunter/scripts/variant_helper.py",
+      "line": 307,
+      "snippet_hash": "e14c7558c08b344c"
+    },
+    {
+      "fingerprint": "fp_v1:f320195f9f2f2aec72f43a9a1c6f565b8af0c0668364eeae593c709f6566e4c9",
+      "rule_id": "CLI-UTF8-001",
+      "file": "skills/repro-forge/scripts/scrub.py",
+      "line": 253,
+      "snippet_hash": "14935f4ad1d63a32"
+    },
+    {
+      "fingerprint": "fp_v1:b865e4246fc886ce469a0267342c9e4c74930d09c5666c0e8cba12894e5f5561",
+      "rule_id": "CLI-UTF8-001",
+      "file": "skills/surface-probe/scripts/probe_surface.py",
+      "line": 253,
+      "snippet_hash": "32a54e2596737be9"
+    }
+  ]
+}
