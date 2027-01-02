@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.0",
+  "skill": "chain-weaver",
+  "shared_files": [
+    "validate_finding.py",
+    "finding-schema.json"
+  ]
+}

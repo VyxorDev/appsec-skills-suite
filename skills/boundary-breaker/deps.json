@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.0",
+  "skill": "boundary-breaker",
+  "shared_files": [
+    "validate_finding.py",
+    "finding-schema.json"
+  ]
+}

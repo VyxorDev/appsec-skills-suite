@@ -25,6 +25,14 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Architecture and zero-dependency guardrails
+        run: python scripts/check_architecture.py
+
+      - name: Isolated site-free (-I -S) zero-dependency smoke test
+        run: |
+          python -I -S appsec.py --version
+          python -I -S appsec.py doctor --json
+
       - name: Run full eval suite
         run: python run_all_evals.py
 
