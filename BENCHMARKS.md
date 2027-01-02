@@ -6,8 +6,8 @@ Generated programmatically by [`scripts/generate_benchmarks_md.py`](scripts/gene
 
 | Field | Value |
 | --- | --- |
-| Git commit | `a98e55f8d2a8a1fe1dbf6cbecf17ead42eb0c9c0` (`a98e55f8d2a8`) |
-| Timestamp (UTC) | `2027-01-02T16:13:11Z` |
+| Git commit | `5fcfc9d3ee1bea147dd956f02480cb89f0d086ed` (`5fcfc9d3ee1b`) |
+| Timestamp (UTC) | `2027-01-02T16:22:30Z` |
 | Python | `3.12.10` |
 | OS | `Windows 11 (AMD64)` |
 
@@ -22,7 +22,7 @@ Generated programmatically by [`scripts/generate_benchmarks_md.py`](scripts/gene
 | Pre-v4 legacy ceiling exceptions | 8 (ratcheted; cannot grow) |
 | Rule packs / total rules | 8 packs / 126 rules |
 | 3-file fixture coverage (`vulnerable` + `patched` + `benign_edge`) | 126/126 (378 files) |
-| Tracked git files / vendored `_shared/` files | 621 / 59 |
+| Tracked git files / vendored `_shared/` files | 622 / 59 |
 | Non-stdlib runtime imports | 0 |
 | Isolated `python -I -S` smoke (`cli_help` / `rule_scan` / `mcp_startup`) | `pass` / `pass` / `pass` |
 | `sync_shared.py --check` / `build_checksums.py --check` | `pass` / `pass` |
@@ -46,8 +46,8 @@ Generated programmatically by [`scripts/generate_benchmarks_md.py`](scripts/gene
 
 | Engine | Corpus | Cases | Files | TP | FP | FN | Clean FPR (target <= 0.05) | Precision (target >= 0.95) | Recall | F1 | Throughput |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Rule scanner | `corpus.json` | 54 | 69 | 25 | 0 | 0 | 0.0000 (0/8) | 1.0000 | 1.0000 | 1.0000 | 116.4 files/s |
-| Taint engine | `taint_corpus.json` | 23 | 25 | 8 | 0 | 0 | 0.0000 (0/5) | 1.0000 | 1.0000 | 1.0000 | 89.0 files/s |
+| Rule scanner | `corpus.json` | 54 | 69 | 25 | 0 | 0 | 0.0000 (0/8) | 1.0000 | 1.0000 | 1.0000 | 93.9 files/s |
+| Taint engine | `taint_corpus.json` | 23 | 25 | 8 | 0 | 0 | 0.0000 (0/5) | 1.0000 | 1.0000 | 1.0000 | 94.0 files/s |
 
 ### Rule Scanner Breakdown by Pack
 
@@ -72,57 +72,57 @@ Generated programmatically by [`scripts/generate_benchmarks_md.py`](scripts/gene
 | `python` | 3 | 0 | 0 | 0.0000 (0/1) | 1.0000 | 1.0000 | 1.0000 |
 | `rust` | 1 | 0 | 0 | 0.0000 (0/1) | 1.0000 | 1.0000 | 1.0000 |
 
-## Full Eval Suite Matrix (47/47 — 113.77s)
+## Full Eval Suite Matrix (47/47 — 133.70s)
 
 | Suite | Status | Duration |
 | --- | --- | ---: |
-| `aaif-skill-linter` | PASS | 0.11s |
-| `schema-and-sarif` | PASS | 1.30s |
-| `audit-worktree` | PASS | 1.59s |
-| `patch-variant-hunter` | PASS | 2.84s |
-| `boundary-breaker` | PASS | 4.91s |
-| `surface-probe` | PASS | 1.75s |
-| `chain-weaver` | PASS | 1.14s |
-| `repro-forge` | PASS | 1.92s |
-| `small-model-parity` | PASS | 5.36s |
-| `rule-regression-matrix` | PASS | 3.00s |
-| `c-ffi-memory` | PASS | 4.58s |
-| `baseline-and-diff` | PASS | 3.70s |
-| `mcp-server-stdio` | PASS | 0.56s |
-| `mcp-audit-and-pins` | PASS | 0.86s |
-| `dep-slopsquat-check` | PASS | 0.61s |
-| `ast-taint-engine` | PASS | 0.31s |
-| `cbom-pqc-readiness` | PASS | 0.44s |
-| `api-contracts` | PASS | 0.42s |
-| `iac-auditor` | PASS | 0.27s |
-| `provenance-and-vex` | PASS | 0.56s |
-| `posture-and-licenses` | PASS | 0.70s |
-| `safe-autofix` | PASS | 0.50s |
-| `policy-and-rich-sarif` | PASS | 0.67s |
-| `agent-configs` | PASS | 0.49s |
-| `secrets-engine` | PASS | 0.73s |
-| `aibom-cdx17` | PASS | 0.47s |
-| `gha-workflows` | PASS | 0.44s |
-| `self-integrity` | PASS | 0.45s |
-| `unified-cli` | PASS | 3.94s |
-| `standalone-install` | PASS | 3.67s |
-| `e2e-pipeline` | PASS | 5.66s |
-| `mcp-poisoning-and-drift` | PASS | 2.28s |
-| `nhi-inventory-audit` | PASS | 0.77s |
-| `ast-taint-v2-interproc` | PASS | 1.14s |
-| `dep-reachability-vex` | PASS | 1.83s |
-| `framework-posture-matrix` | PASS | 1.44s |
-| `benchmark-harness` | PASS | 0.91s |
-| `v29-hardening-units` | PASS | 3.42s |
-| `v3-release-checks` | PASS | 1.72s |
+| `aaif-skill-linter` | PASS | 0.14s |
+| `schema-and-sarif` | PASS | 1.86s |
+| `audit-worktree` | PASS | 1.89s |
+| `patch-variant-hunter` | PASS | 3.22s |
+| `boundary-breaker` | PASS | 4.59s |
+| `surface-probe` | PASS | 1.83s |
+| `chain-weaver` | PASS | 1.38s |
+| `repro-forge` | PASS | 1.86s |
+| `small-model-parity` | PASS | 5.99s |
+| `rule-regression-matrix` | PASS | 5.00s |
+| `c-ffi-memory` | PASS | 6.28s |
+| `baseline-and-diff` | PASS | 4.94s |
+| `mcp-server-stdio` | PASS | 0.80s |
+| `mcp-audit-and-pins` | PASS | 1.25s |
+| `dep-slopsquat-check` | PASS | 0.84s |
+| `ast-taint-engine` | PASS | 0.42s |
+| `cbom-pqc-readiness` | PASS | 0.56s |
+| `api-contracts` | PASS | 0.56s |
+| `iac-auditor` | PASS | 0.38s |
+| `provenance-and-vex` | PASS | 0.88s |
+| `posture-and-licenses` | PASS | 0.98s |
+| `safe-autofix` | PASS | 0.62s |
+| `policy-and-rich-sarif` | PASS | 0.83s |
+| `agent-configs` | PASS | 0.59s |
+| `secrets-engine` | PASS | 0.81s |
+| `aibom-cdx17` | PASS | 0.51s |
+| `gha-workflows` | PASS | 0.42s |
+| `self-integrity` | PASS | 0.53s |
+| `unified-cli` | PASS | 5.64s |
+| `standalone-install` | PASS | 5.38s |
+| `e2e-pipeline` | PASS | 7.38s |
+| `mcp-poisoning-and-drift` | PASS | 2.99s |
+| `nhi-inventory-audit` | PASS | 0.92s |
+| `ast-taint-v2-interproc` | PASS | 1.47s |
+| `dep-reachability-vex` | PASS | 2.36s |
+| `framework-posture-matrix` | PASS | 1.91s |
+| `benchmark-harness` | PASS | 1.06s |
+| `v29-hardening-units` | PASS | 4.11s |
+| `v3-release-checks` | PASS | 1.19s |
 | `redos-guard` | PASS | 0.22s |
-| `v32-engineering-checks` | PASS | 2.22s |
-| `v33-features` | PASS | 7.45s |
-| `v34-features` | PASS | 14.19s |
-| `v35-features` | PASS | 4.42s |
-| `v36-features` | PASS | 4.97s |
-| `v37-features` | PASS | 5.03s |
-| `v38-reasoning` | PASS | 7.81s |
+| `v32-engineering-checks` | PASS | 1.92s |
+| `v33-features` | PASS | 7.72s |
+| `v34-features` | PASS | 14.36s |
+| `v35-features` | PASS | 5.75s |
+| `v36-features` | PASS | 5.45s |
+| `v37-features` | PASS | 5.05s |
+| `v38-reasoning` | PASS | 8.88s |
 
 ## Live Pinned OSS Benchmarks
 

@@ -66,9 +66,9 @@ PINNED_REPOS: tuple[dict[str, object], ...] = (
 def _clone_pinned(url: str, commit: str, dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "init", "--quiet"], cwd=dest, check=True)
-    subprocess.run(["git", "remote", "add", "origin", url], cwd=dest, check=True)
-    subprocess.run(["git", "fetch", "--depth", "1", "origin", commit], cwd=dest, check=True)
-    subprocess.run(["git", "checkout", "--quiet", commit], cwd=dest, check=True)
+    subprocess.run(["git", "remote", "add", "--", "origin", url], cwd=dest, check=True)
+    subprocess.run(["git", "fetch", "--depth", "1", "--", "origin", commit], cwd=dest, check=True)
+    subprocess.run(["git", "checkout", "--quiet", "--", commit], cwd=dest, check=True)
 
 
 def main(argv: list[str] | None = None) -> int:

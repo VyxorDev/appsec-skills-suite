@@ -83,6 +83,34 @@ def check_stdlib_only(targets: list[Path]) -> list[str]:
     return violations
 
 
+def check_py311_compat() -> list[str]:
+    """Ensure repo Python files avoid PEP 701 (Python 3.12+ only) f-string syntax."""
+    violations: list[str] = []
+    for path in sorted(REPO_ROOT.rglob("*.py")):
+        if any(part in path.parts for part in (".git", "__pycache__", "dist", "build", ".tmp", "fixtures")):
+            continue
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        src = path.read_text(encoding="utf-8", errors="replace")
+        try:
+            tree = ast.parse(src, filename=rel, feature_version=(3, 11))
+        except SyntaxError as exc:
+            violations.append(f"PY311_SYNTAX: {rel}:{exc.lineno} {exc.msg}")
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.JoinedStr):
+                outer = ast.get_source_segment(src, node) or ""
+                for val in node.values:
+                    if isinstance(val, ast.FormattedValue):
+                        seg = ast.get_source_segment(src, val.value) or ""
+                        if "\\" in seg:
+                            violations.append(f"PY311_FSTRING_BACKSLASH: {rel}:{val.lineno} {seg[:80]}")
+                        if outer.startswith(('f"', 'F"', 'rf"', 'fr"')) and '"' in seg:
+                            violations.append(f"PY311_FSTRING_QUOTE: {rel}:{val.lineno} {seg[:80]}")
+                        elif outer.startswith(("f'", "F'", "rf'", "fr'")) and "'" in seg:
+                            violations.append(f"PY311_FSTRING_QUOTE: {rel}:{val.lineno} {seg[:80]}")
+    return violations
+
+
 def run_isolated_smoke() -> tuple[list[str], dict[str, str]]:
     """Verify CLI --help, rule scan, and MCP server startup under `python -I -S` (no site-packages)."""
     failures: list[str] = []
@@ -163,11 +191,12 @@ def main(argv: list[str] | None = None) -> int:
     targets = _collect_py_targets()
     line_violations, max_new_lines, max_any_lines = check_line_limits(targets)
     import_violations = check_stdlib_only(targets)
+    py311_violations = check_py311_compat()
     smoke_failures, smoke_results = run_isolated_smoke()
     sync_ok, sync_msg = run_subprocess_check("scripts/sync_shared.py", "--check")
     checksums_ok, checksums_msg = run_subprocess_check("scripts/build_checksums.py", "--check")
 
-    errors: list[str] = list(line_violations) + list(import_violations) + list(smoke_failures)
+    errors: list[str] = list(line_violations) + list(import_violations) + list(py311_violations) + list(smoke_failures)
     if not sync_ok:
         errors.append(f"SYNC_CHECK_FAIL: {sync_msg}")
     if not checksums_ok:
