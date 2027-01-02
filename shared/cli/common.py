@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-VERSION = "3.3.0"
+VERSION = "4.0.0"
 APP_NAME = "appsec-skills-suite"
 
 
