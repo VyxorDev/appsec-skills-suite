@@ -1,0 +1,1 @@
+{"scripts": {"postinstall": "echo build complete", "test": "node --test"}}

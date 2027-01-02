@@ -1,0 +1,9 @@
+name: issue
+on: issues
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TITLE: ${{ github.event.issue.title }}
+        run: echo "$TITLE"

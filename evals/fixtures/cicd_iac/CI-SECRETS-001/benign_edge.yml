@@ -1,0 +1,9 @@
+name: call
+on: push
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      NOTE: "do not set secrets: inherit"
+    steps:
+      - run: echo ok

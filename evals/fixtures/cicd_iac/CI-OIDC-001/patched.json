@@ -1,0 +1,7 @@
+{
+  "Condition": {
+    "StringEquals": {
+      "token.actions.githubusercontent.com:sub": "repo:org/app:ref:refs/heads/main"
+    }
+  }
+}

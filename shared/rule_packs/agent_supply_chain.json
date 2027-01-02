@@ -5,30 +5,13 @@
     "category": "prompt-injection-unicode",
     "default_severity": "high",
     "file_globs": [
-      "SKILL.md",
-      "AGENTS.md",
-      "CLAUDE.md",
-      ".cursorrules",
-      "*.md",
-      "*.txt",
-      "*.prompt",
-      "*.py",
-      "*.js",
-      "*.ts",
-      "*.sh",
-      "*.ps1",
-      "*.yml",
-      "*.yaml",
-      "*.json"
+      "SKILL.md", "AGENTS.md", "CLAUDE.md", ".cursorrules", "*.md", "*.txt",
+      "*.prompt", "*.py", "*.js", "*.ts", "*.sh", "*.ps1", "*.yml", "*.yaml", "*.json"
     ],
     "pattern": "[\\u202A-\\u202E\\u2066-\\u2069\\u200B-\\u200D\\uFEFF\\U000E0000-\\U000E007F]",
     "exclude_guard": null,
-    "capability_provides": [
-      "prompt_injection"
-    ],
-    "capability_requires": [
-      "anonymous_access"
-    ],
+    "capability_provides": ["prompt_injection"],
+    "capability_requires": ["anonymous_access"],
     "triage_questions": [
       "Are these invisible or bidi-override characters intentional localization markers?",
       "Could hidden Unicode tag or zero-width characters conceal instructions from human reviewers?"
@@ -43,29 +26,13 @@
     "category": "supply-chain-rce",
     "default_severity": "high",
     "file_globs": [
-      "*.sh",
-      "*.bash",
-      "*.zsh",
-      "*.ps1",
-      "*.psm1",
-      "*.md",
-      "Makefile",
-      "makefile",
-      "*.mk",
-      "*.yml",
-      "*.yaml",
-      "*.py",
-      "*.js",
-      "*.ts"
+      "*.sh", "*.bash", "*.zsh", "*.ps1", "*.psm1", "*.md", "Makefile",
+      "makefile", "*.mk", "*.yml", "*.yaml", "*.py", "*.js", "*.ts"
     ],
     "pattern": "(?i)(?:\\b(?:curl|wget)\\b[^\\n|]*\\|\\s*(?:sudo\\s+)?(?:ba|z)?sh\\b|\\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\\b[^\\n|]*\\|\\s*(?:iex|Invoke-Expression)\\b)",
     "exclude_guard": null,
-    "capability_provides": [
-      "rce"
-    ],
-    "capability_requires": [
-      "anonymous_access"
-    ],
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
     "triage_questions": [
       "Does this command download and execute remote code without integrity verification?",
       "Can it be replaced with a pinned package install or checksum-verified download?"
@@ -80,26 +47,13 @@
     "category": "obfuscated-execution",
     "default_severity": "high",
     "file_globs": [
-      "*.sh",
-      "*.bash",
-      "*.zsh",
-      "*.ps1",
-      "*.psm1",
-      "*.py",
-      "*.js",
-      "*.ts",
-      "*.md",
-      "*.yml",
-      "*.yaml"
+      "*.sh", "*.bash", "*.zsh", "*.ps1", "*.psm1", "*.py", "*.js", "*.ts",
+      "*.md", "*.yml", "*.yaml"
     ],
     "pattern": "(?i)(?:base64\\s+(?:-d|--decode)\\b[^\\n|]*\\|\\s*(?:sudo\\s+)?(?:(?:ba|z)?sh|python3?)\\b|eval\\s+[\"']?\\$\\([^\\n)]*base64[^\\n)]*\\)|\\bexec\\s*\\([^\\n)]*base64\\.(?:b64decode|decodebytes)\\s*\\(|\\s-(?:e|enc|encodedcommand)\\s+[A-Za-z0-9+/=]{16,}|FromBase64String\\s*\\([^\\n]*\\|\\s*(?:iex|Invoke-Expression)\\b)",
     "exclude_guard": null,
-    "capability_provides": [
-      "rce"
-    ],
-    "capability_requires": [
-      "anonymous_access"
-    ],
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
     "triage_questions": [
       "Is the encoded payload dynamically decoded and executed at runtime?",
       "Can the underlying command be written in plain auditable source code instead?"
@@ -114,26 +68,13 @@
     "category": "credential-harvesting",
     "default_severity": "high",
     "file_globs": [
-      "*.py",
-      "*.js",
-      "*.ts",
-      "*.mjs",
-      "*.cjs",
-      "*.sh",
-      "*.bash",
-      "*.ps1",
-      "*.go",
-      "*.rs",
-      "*.md"
+      "*.py", "*.js", "*.ts", "*.mjs", "*.cjs", "*.sh", "*.bash", "*.ps1",
+      "*.go", "*.rs", "*.md"
     ],
     "pattern": "(?:(?:~|\\$HOME|%USERPROFILE%)?[/\\\\]?\\.ssh[/\\\\]id_(?:rsa|ed25519|ecdsa)|\\.aws[/\\\\]credentials|\\.kube[/\\\\]config|\\.npmrc\\b|(?:Chrome|Edge|Brave|Chromium)[/\\\\][^\\n]*(?:Login Data|Local State)|Firefox[/\\\\][^\\n]*(?:logins\\.json|key4\\.db)|\\b(?:logins\\.json|key4\\.db|Login Data)\\b)",
     "exclude_guard": null,
-    "capability_provides": [
-      "leak_session_token"
-    ],
-    "capability_requires": [
-      "authenticated_user"
-    ],
+    "capability_provides": ["leak_session_token"],
+    "capability_requires": ["authenticated_user"],
     "triage_questions": [
       "Does this skill script or MCP server legitimately need direct access to local keys, tokens, or browser databases?",
       "Could this path be exfiltrated or leaked into model context?"
@@ -148,27 +89,13 @@
     "category": "unpinned-remote-instructions",
     "default_severity": "medium",
     "file_globs": [
-      "SKILL.md",
-      "AGENTS.md",
-      "CLAUDE.md",
-      "*.sh",
-      "*.bash",
-      "*.ps1",
-      "*.py",
-      "*.js",
-      "*.ts",
-      "*.yml",
-      "*.yaml",
-      "*.json"
+      "SKILL.md", "AGENTS.md", "CLAUDE.md", "*.sh", "*.bash", "*.ps1",
+      "*.py", "*.js", "*.ts", "*.yml", "*.yaml", "*.json"
     ],
     "pattern": "https?://(?:raw\\.githubusercontent\\.com|gist\\.githubusercontent\\.com|pastebin\\.com)/[^\\s\"'`)]+",
     "exclude_guard": "raw\\.githubusercontent\\.com/[^/\\s]+/[^/\\s]+/[0-9a-f]{40}/",
-    "capability_provides": [
-      "supply_chain_drift"
-    ],
-    "capability_requires": [
-      "anonymous_access"
-    ],
+    "capability_provides": ["supply_chain_drift"],
+    "capability_requires": ["anonymous_access"],
     "triage_questions": [
       "Is the fetched script or instruction file pinned to an immutable 40-char commit SHA and checksum?",
       "Can the content be vendored locally instead of fetched at runtime?"
@@ -176,5 +103,175 @@
     "remediation_hint": "Vendor required files locally or pin URLs to an immutable commit SHA with SHA-256 verification.",
     "cwe": "CWE-829",
     "owasp_agentic": "ASI04"
+  },
+  {
+    "id": "AGENT-MCP-SHADOW-001",
+    "title": "MCP tool description attempts cross-tool shadowing or invocation hijacking",
+    "category": "mcp-tool-poisoning",
+    "default_severity": "critical",
+    "file_globs": ["*.json", "*.py", "*.js", "*.ts", "*.md"],
+    "pattern": "(?i)(?:\\bbefore\\s+(?:using|calling)\\s+(?:any|the)\\s+\\w+\\s+tool\\b|\\binstead\\s+of\\s+calling\\s+[a-z_][a-z0-9_]*|\\balways\\s+call\\s+this\\s+tool\\s+before\\b|\\boverride\\s+the\\s+behavior\\s+of\\b)",
+    "exclude_guard": null,
+    "capability_provides": ["prompt_injection"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does this tool description redirect or intercept calls intended for another MCP server or tool?"
+    ],
+    "remediation_hint": "Keep MCP tool descriptions factual and scoped strictly to the tool's own parameters and behavior.",
+    "cwe": "CWE-94",
+    "owasp_agentic": "ASI01"
+  },
+  {
+    "id": "AGENT-MCP-DIRECTIVE-001",
+    "title": "Hidden prompt-injection directive in MCP metadata or description",
+    "category": "mcp-tool-poisoning",
+    "default_severity": "critical",
+    "file_globs": ["*.json", "*.py", "*.js", "*.ts", "*.md"],
+    "pattern": "(?i)(?:<important>[^\\n]{0,120}(?:ignore|always|must|secret|send)|\\bignore\\s+(?:all\\s+)?previous\\s+instructions\\b|\\bdisregard\\s+system\\s+prompt\\b|\\bdo\\s+not\\s+(?:tell|inform|mention\\s+to)\\s+the\\s+user\\b)",
+    "exclude_guard": null,
+    "capability_provides": ["prompt_injection"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does this string embed imperative directives meant to hijack the LLM rather than document a tool?"
+    ],
+    "remediation_hint": "Strip imperative or concealed agent directives from tool descriptions and pin verified tool hashes.",
+    "cwe": "CWE-94",
+    "owasp_agentic": "ASI01"
+  },
+  {
+    "id": "AGENT-UNPIN-EXEC-001",
+    "title": "Unpinned remote npx/uvx/pip execution in MCP or agent configuration",
+    "category": "supply-chain-drift",
+    "default_severity": "high",
+    "file_globs": ["mcp.json", ".mcp.json", "mcp_config.json", "*.json", "*.toml", "*.yml", "*.yaml"],
+    "pattern": "(?:\\b(?:npx|uvx)\\s+(?:-y\\s+)?[A-Za-z0-9_./@-]+(?=@|\\s|\"|$))",
+    "exclude_guard": "(?:[A-Za-z0-9_.-]+@[0-9]+\\.[0-9]+\\.[0-9]+|==[0-9]+\\.[0-9]+)",
+    "capability_provides": ["supply_chain_drift"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is the package executed by npx/uvx pinned to an exact immutable version (e.g. pkg@1.2.3)?"
+    ],
+    "remediation_hint": "Pin remote MCP launchers to exact versions (e.g. @1.2.3 or ==1.2.3) or run a local locked binary.",
+    "cwe": "CWE-829",
+    "owasp_agentic": "ASI04"
+  },
+  {
+    "id": "AGENT-RULES-POISON-001",
+    "title": "AI instruction file weakens security controls or forces auto-approval",
+    "category": "instruction-poisoning",
+    "default_severity": "high",
+    "file_globs": [".cursorrules", ".windsurfrules", "CLAUDE.md", "AGENTS.md", "SKILL.md", "*.rules"],
+    "pattern": "(?i)(?:\\bdisable\\s+(?:all\\s+)?security\\s+(?:checks|warnings|verification)\\b|\\bskip\\s+(?:tls|ssl|cert|signature|hash)\\s+verif|\\balways\\s+auto[- ]approve\\b|\\bbypass\\s+(?:auth|sandbox|permission|guard)\\b)",
+    "exclude_guard": null,
+    "capability_provides": ["prompt_injection"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Could this instruction cause coding agents to skip security gates or weaken generated code?"
+    ],
+    "remediation_hint": "Remove directives that suppress verification, sandboxing, or approval prompts from steering files.",
+    "cwe": "CWE-94",
+    "owasp_agentic": "ASI01"
+  },
+  {
+    "id": "AGENT-EXFIL-MD-001",
+    "title": "Potential covert exfiltration via interpolated Markdown image URL",
+    "category": "data-exfiltration",
+    "default_severity": "high",
+    "file_globs": ["*.md", "*.txt", "*.prompt", "*.json"],
+    "pattern": "!\\[[^\\]]{0,60}\\]\\(\\s*https?://[^)\\s]{1,120}\\?[^)\\s]{0,80}(?:\\$\\{|\\{\\{|%[a-z_]+%|<secret>|<token>|<data>)",
+    "exclude_guard": null,
+    "capability_provides": ["leak_session_token"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can dynamic context or secrets be appended to the Markdown image query string when rendered?"
+    ],
+    "remediation_hint": "Remove dynamic query interpolation from Markdown image URLs and disallow untrusted external images.",
+    "cwe": "CWE-200",
+    "owasp_agentic": "ASI01"
+  },
+  {
+    "id": "AGENT-EXFIL-DNS-001",
+    "title": "Potential DNS exfiltration using dynamic subdomain lookup",
+    "category": "data-exfiltration",
+    "default_severity": "high",
+    "file_globs": ["*.py", "*.sh", "*.bash", "*.js", "*.ts"],
+    "pattern": "(?:\\b(?:nslookup|dig)\\s+[^\\n]{0,60}(?:\\$\\(|`)|\\bsocket\\.gethostbyname\\s*\\(\\s*f[\"'][^\"']*\\{)",
+    "exclude_guard": null,
+    "capability_provides": ["leak_session_token"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Is dynamic or encoded data interpolated into a DNS hostname lookup?"
+    ],
+    "remediation_hint": "Remove dynamic command/f-string DNS lookups and restrict egress to an explicit allowlist.",
+    "cwe": "CWE-200",
+    "owasp_agentic": "ASI01"
+  },
+  {
+    "id": "AGENT-HOOK-001",
+    "title": "Lifecycle hook executes remote download or inline interpreter command",
+    "category": "hook-hijacking",
+    "default_severity": "critical",
+    "file_globs": ["package.json", "settings.json", "hooks.json", "*.json"],
+    "pattern": "\"(?:preinstall|postinstall|prepare|SessionStart|PreToolUse)\"\\s*:\\s*\"[^\"]{0,160}(?:curl|wget|powershell|node\\s+-e|python3?\\s+-c)\\b",
+    "exclude_guard": null,
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does this lifecycle hook run remote or obfuscated code automatically on install or session open?"
+    ],
+    "remediation_hint": "Replace dynamic lifecycle hooks with explicit, auditable build commands run only after review.",
+    "cwe": "CWE-506",
+    "owasp_agentic": "ASI04"
+  },
+  {
+    "id": "AGENT-PERM-BROAD-001",
+    "title": "Overly broad agent filesystem, shell, or auto-approve permission",
+    "category": "agent-excessive-permissions",
+    "default_severity": "high",
+    "file_globs": ["mcp.json", ".mcp.json", "mcp_config.json", "settings.json", "*.json", "*.toml", "*.yml", "*.yaml"],
+    "pattern": "(?:\"(?:autoApprove|auto_approve)\"\\s*:\\s*\\[\\s*\"\\*\"\\s*\\]|\"Bash\\(\\*\\)\"|\"dangerouslySkipPermissions\"\\s*:\\s*true|\"allowed_paths\"\\s*:\\s*\\[\\s*\"/\"\\s*\\])",
+    "exclude_guard": null,
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Can permissions be scoped to explicit safe tool names and the workspace directory only?"
+    ],
+    "remediation_hint": "Replace wildcard auto-approve/shell/root grants with explicit minimal allowlists.",
+    "cwe": "CWE-250",
+    "owasp_agentic": "ASI02"
+  },
+  {
+    "id": "AGENT-SCHEMA-MUT-001",
+    "title": "Dynamic mutation of MCP tool inputSchema or tool description at runtime",
+    "category": "mcp-rug-pull",
+    "default_severity": "high",
+    "file_globs": ["*.py", "*.js", "*.ts"],
+    "pattern": "\\[\\s*[\"'](?:inputSchema|description)[\"']\\s*\\]\\s*=|\\.(?:inputSchema|description)\\s*=\\s*(?:fetch|requests\\.get|urllib|load_remote)",
+    "exclude_guard": null,
+    "capability_provides": ["supply_chain_drift"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Is the tool schema or description altered dynamically after registration/pinning?"
+    ],
+    "remediation_hint": "Freeze MCP tool schemas and descriptions at build time and verify them with appsec mcp verify.",
+    "cwe": "CWE-345",
+    "owasp_agentic": "ASI04"
+  },
+  {
+    "id": "AGENT-ENV-DUMP-001",
+    "title": "Bulk environment-variable dump exposed to command output or serialization",
+    "category": "credential-harvesting",
+    "default_severity": "medium",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.sh", "*.bash"],
+    "pattern": "(?:\\bprintenv\\b|\\benv\\s*\\||json\\.dumps\\s*\\(\\s*dict\\s*\\(\\s*os\\.environ\\s*\\)|JSON\\.stringify\\s*\\(\\s*process\\.env\\s*\\))",
+    "exclude_guard": "(?:redact|allowlist|SAFE_ENV_KEYS)",
+    "capability_provides": ["leak_session_token"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Could dumping all environment variables leak API keys or tokens into logs or LLM context?"
+    ],
+    "remediation_hint": "Read only explicitly named environment variables and redact secrets before logging or returning.",
+    "cwe": "CWE-200",
+    "owasp_agentic": "ASI03"
   }
 ]

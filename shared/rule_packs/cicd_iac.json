@@ -13,12 +13,8 @@
     ],
     "pattern": "(?:\\bpull_request_target\\s*:|\\bon\\s*:\\s*\\[[\\s\\S]{0,200}?\\bpull_request_target\\b)",
     "exclude_guard": null,
-    "capability_provides": [
-      "privilege_escalation"
-    ],
-    "capability_requires": [
-      "anonymous_access"
-    ],
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["anonymous_access"],
     "triage_questions": [
       "Does the workflow check out untrusted PR head ref code with repository secrets or write tokens?",
       "Can pull_request (read-only) replace pull_request_target?"
@@ -40,12 +36,8 @@
     ],
     "pattern": "(?m)^[ \\t]*(?:-\\s*)?run\\s*:[^\\n]*(?:\\n[ \\t]+(?!\\s*(?:-\\s*)?(?:env|with|if|uses|name|permissions|steps|runs-on|timeout-minutes)\\s*:)[^ \\t\\n][^\\n]*){0,15}?[^\\n]*\\$\\{\\{\\s*github\\.event\\.(?:issue|pull_request|comment|head_commit|commits|review)\\.[^}]+\\}\\}",
     "exclude_guard": null,
-    "capability_provides": [
-      "rce"
-    ],
-    "capability_requires": [
-      "anonymous_access"
-    ],
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
     "triage_questions": [
       "Is this expression inside a shell run: step rather than an env: mapping?",
       "Can attacker-controlled PR/issue text break out of shell quoting?"
@@ -66,12 +58,8 @@
     ],
     "pattern": "permissions\\s*:\\s*write-all",
     "exclude_guard": null,
-    "capability_provides": [
-      "privilege_escalation"
-    ],
-    "capability_requires": [
-      "authenticated_user"
-    ],
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["authenticated_user"],
     "triage_questions": [
       "Does this workflow actually need write access across every scope?",
       "Can permissions be narrowed to contents: read plus only required job scopes?"
@@ -84,18 +72,11 @@
     "title": "Dockerfile runs as root (no non-root USER directive)",
     "category": "container-misconfig",
     "default_severity": "medium",
-    "file_globs": [
-      "Dockerfile",
-      "Dockerfile.*"
-    ],
+    "file_globs": ["Dockerfile", "Dockerfile.*"],
     "pattern": "^FROM\\s+",
     "exclude_guard": "(?m)^USER\\s+(?!root\\b|0\\b)\\S+",
-    "capability_provides": [
-      "privilege_escalation"
-    ],
-    "capability_requires": [
-      "rce"
-    ],
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["rce"],
     "triage_questions": [
       "Is this a final runtime stage lacking a non-root USER directive?",
       "Can the container drop privileges to a dedicated non-root user?"
@@ -108,27 +89,194 @@
     "title": "Privileged container mode or host-wide 0.0.0.0 bind configured",
     "category": "iac-misconfig",
     "default_severity": "medium",
-    "file_globs": [
-      "*compose*.yml",
-      "*compose*.yaml",
-      "Dockerfile",
-      "*.tf",
-      "*.yml",
-      "*.yaml"
-    ],
+    "file_globs": ["*compose*.yml", "*compose*.yaml", "Dockerfile", "*.tf", "*.yml", "*.yaml"],
     "pattern": "(?:privileged\\s*:\\s*true|0\\.0\\.0\\.0)",
     "exclude_guard": null,
-    "capability_provides": [
-      "admin_access"
-    ],
-    "capability_requires": [
-      "internal_network"
-    ],
+    "capability_provides": ["admin_access"],
+    "capability_requires": ["internal_network"],
     "triage_questions": [
       "Is this service intentionally exposed on all interfaces or running privileged?",
       "Can privileged: true be removed or binding restricted to 127.0.0.1?"
     ],
     "remediation_hint": "Remove privileged: true and bind internal services to loopback or restricted networks.",
     "cwe": "CWE-250"
+  },
+  {
+    "id": "CI-PIN-001",
+    "title": "GitHub Action pinned to mutable tag or branch instead of commit SHA",
+    "category": "ci-supply-chain",
+    "default_severity": "high",
+    "file_globs": [".github/workflows/*.yml", ".github/workflows/*.yaml", "action.yml", "action.yaml"],
+    "pattern": "^[ \\t]*(?:-\\s*)?uses\\s*:\\s*[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?@(?!([0-9a-f]{40})(?:\\s|$|#))[A-Za-z0-9_.-]+",
+    "exclude_guard": null,
+    "capability_provides": ["supply_chain_drift"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can the referenced tag or branch be moved upstream without review?",
+      "Can it be pinned to a full 40-character commit SHA with a version comment?"
+    ],
+    "remediation_hint": "Pin every external GitHub Action to its full 40-character commit SHA (e.g. @<sha> # v4.0.0).",
+    "cwe": "CWE-829"
+  },
+  {
+    "id": "CI-OIDC-001",
+    "title": "Wildcard OIDC trust policy allows overly broad repository or branch subjects",
+    "category": "ci-oidc-trust",
+    "default_severity": "high",
+    "file_globs": ["*.json", "*.tf", "*.yml", "*.yaml"],
+    "pattern": "token\\.actions\\.githubusercontent\\.com:sub[\"']?\\s*[:=]\\s*[\"']?(?:\\*|repo:\\*|repo:[^/\"'\\s]+/\\*)",
+    "exclude_guard": null,
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can any repository or fork satisfy this OIDC sub claim?",
+      "Should the trust policy pin exact repo, branch, or environment claims?"
+    ],
+    "remediation_hint": "Restrict token.actions.githubusercontent.com:sub to exact org/repo and ref/environment values.",
+    "cwe": "CWE-284"
+  },
+  {
+    "id": "CI-CURLSH-001",
+    "title": "CI step pipes remote download directly into shell interpreter",
+    "category": "ci-supply-chain",
+    "default_severity": "high",
+    "file_globs": [".github/workflows/*.yml", ".github/workflows/*.yaml", ".gitlab-ci.yml"],
+    "pattern": "(?i)\\b(?:curl|wget)\\b[^\\n|]{1,200}\\|\\s*(?:sudo\\s+)?(?:ba|z)?sh\\b",
+    "exclude_guard": "sha256sum\\s+-c",
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does the CI step verify a cryptographic hash or signature before executing the script?"
+    ],
+    "remediation_hint": "Download pinned release artifacts, verify SHA-256 checksums, and execute only verified binaries.",
+    "cwe": "CWE-829"
+  },
+  {
+    "id": "CI-SECRETS-001",
+    "title": "Reusable workflow call uses secrets: inherit",
+    "category": "ci-excessive-permissions",
+    "default_severity": "medium",
+    "file_globs": [".github/workflows/*.yml", ".github/workflows/*.yaml"],
+    "pattern": "^[ \\t]*secrets\\s*:\\s*inherit\\b",
+    "exclude_guard": null,
+    "capability_provides": ["leak_session_token"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Does the called workflow need every secret defined in the caller repository?"
+    ],
+    "remediation_hint": "Pass only explicitly named secrets under the callee job's secrets: block instead of inherit.",
+    "cwe": "CWE-250"
+  },
+  {
+    "id": "IAC-INGRESS-001",
+    "title": "Cloud security group exposes non-HTTPS port to 0.0.0.0/0 or ::/0",
+    "category": "iac-network-exposure",
+    "default_severity": "high",
+    "file_globs": ["*.tf", "*.tfvars", "*.yml", "*.yaml"],
+    "pattern": "\\bcidr_blocks\\s*=\\s*\\[[^\\]]*[\"'](?:0\\.0\\.0\\.0/0|::/0)[\"']",
+    "exclude_guard": "(?:egress\\s*\\{|from_port\\s*=\\s*443\\b)",
+    "capability_provides": ["internal_network"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is this ingress rule exposing SSH, DB, or admin ports to the entire internet?"
+    ],
+    "remediation_hint": "Restrict ingress cidr_blocks to corporate VPN/bastion CIDRs or private VPC subnets.",
+    "cwe": "CWE-284"
+  },
+  {
+    "id": "IAC-BUCKET-001",
+    "title": "Publicly accessible cloud storage bucket ACL or IAM member",
+    "category": "iac-storage-exposure",
+    "default_severity": "high",
+    "file_globs": ["*.tf", "*.json", "*.yml", "*.yaml"],
+    "pattern": "(?:\\bacl\\s*=\\s*[\"']public-read(?:-write)?[\"']|\\ballUsers\\b|\\ballAuthenticatedUsers\\b)",
+    "exclude_guard": "(?:block_public_acls\\s*=\\s*true|public_access_prevention\\s*=\\s*[\"']enforced[\"'])",
+    "capability_provides": ["leak_config_meta"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is this bucket intended to serve strictly public static assets without sensitive data?"
+    ],
+    "remediation_hint": "Set private ACLs, enable public access blocks, and serve public assets through a CDN.",
+    "cwe": "CWE-732"
+  },
+  {
+    "id": "IAC-K8S-HOST-001",
+    "title": "Kubernetes workload mounts hostPath or shares hostNetwork/hostPID",
+    "category": "container-misconfig",
+    "default_severity": "high",
+    "file_globs": ["*.yml", "*.yaml"],
+    "pattern": "^[ \\t]*(?:hostPath\\s*:|hostNetwork\\s*:\\s*true|hostPID\\s*:\\s*true|hostIPC\\s*:\\s*true)",
+    "exclude_guard": null,
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Can this workload run with an isolated namespace and PVC/emptyDir instead of host access?"
+    ],
+    "remediation_hint": "Remove hostPath, hostNetwork, hostPID, and hostIPC unless strictly required for node agents.",
+    "cwe": "CWE-250"
+  },
+  {
+    "id": "IAC-K8S-CAPS-001",
+    "title": "Kubernetes container adds dangerous Linux capability (SYS_ADMIN/NET_ADMIN/ALL)",
+    "category": "container-misconfig",
+    "default_severity": "high",
+    "file_globs": ["*.yml", "*.yaml"],
+    "pattern": "^[ \\t]*-\\s*[\"']?(?:SYS_ADMIN|NET_ADMIN|SYS_PTRACE|SYS_MODULE|ALL)[\"']?\\s*$",
+    "exclude_guard": "(?m)^[ \\t]*drop\\s*:",
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Is this capability actually added under capabilities.add instead of capabilities.drop?"
+    ],
+    "remediation_hint": "Drop ALL capabilities and add back only the minimal non-privileged capability required.",
+    "cwe": "CWE-250"
+  },
+  {
+    "id": "IAC-K8S-ROFS-001",
+    "title": "Kubernetes container allows writable root filesystem or privilege escalation",
+    "category": "container-misconfig",
+    "default_severity": "medium",
+    "file_globs": ["*.yml", "*.yaml"],
+    "pattern": "^[ \\t]*(?:readOnlyRootFilesystem\\s*:\\s*false|allowPrivilegeEscalation\\s*:\\s*true)\\b",
+    "exclude_guard": null,
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["rce"],
+    "triage_questions": [
+      "Can writable directories be mounted as emptyDir while keeping readOnlyRootFilesystem: true?"
+    ],
+    "remediation_hint": "Set readOnlyRootFilesystem: true and allowPrivilegeEscalation: false in securityContext.",
+    "cwe": "CWE-250"
+  },
+  {
+    "id": "IAC-DOCKER-SECRET-001",
+    "title": "Potential secret or credential baked into Dockerfile ARG or ENV",
+    "category": "container-secret",
+    "default_severity": "high",
+    "file_globs": ["Dockerfile", "Dockerfile.*"],
+    "pattern": "^(?:ARG|ENV)\\s+[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|API_KEY|AUTH_TOKEN|PRIVATE_KEY)[A-Z0-9_]*\\s*[= ]\\s*\\S+",
+    "exclude_guard": "(?:\\$[A-Z_]+|<placeholder>|REPLACE_ME)",
+    "capability_provides": ["leak_session_token"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Will this value remain visible in image layers or docker history?"
+    ],
+    "remediation_hint": "Inject build-time secrets via BuildKit --mount=type=secret and runtime secrets via env/vault.",
+    "cwe": "CWE-798"
+  },
+  {
+    "id": "IAC-DOCKER-CHMOD-001",
+    "title": "Overly permissive chmod 777 or a+rwx in Dockerfile RUN step",
+    "category": "container-misconfig",
+    "default_severity": "medium",
+    "file_globs": ["Dockerfile", "Dockerfile.*"],
+    "pattern": "^[ \\t]*RUN\\b[^\\n]*\\bchmod\\s+(?:-[A-Za-z]+\\s+){0,3}(?:0?777|a\\+rwx)\\b",
+    "exclude_guard": null,
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Why do all local users need write and execute permissions on this path?"
+    ],
+    "remediation_hint": "Grant least-privilege ownership (chown) and modes such as 0750/0640 or 0755/0644.",
+    "cwe": "CWE-732"
   }
 ]
