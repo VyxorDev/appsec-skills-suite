@@ -539,5 +539,69 @@
     ],
     "remediation_hint": "Enforce TLS 1.2/1.3, remove weak ciphers (RC4/3DES/NULL), and keep certificate verification enabled.",
     "cwe": "CWE-327"
+  },
+  {
+    "id": "WEB-PII-LOG-001",
+    "title": "Potential PII or credential field passed into log, print, or analytics sink",
+    "category": "pii-logging",
+    "default_severity": "high",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.go"],
+    "pattern": "(?:\\bprint|\\blogger\\.(?:info|debug|warn|warning|error)|\\bconsole\\.log|\\bsentry_sdk\\.capture_message|\\banalytics\\.track)\\s*\\([^\\n]{0,100}\\b(?:ssn|credit_card|card_number|cvv|email|phone_number|password|access_token|auth_token)\\b",
+    "exclude_guard": "(?:redact|mask_pii|scrub|hashed_)",
+    "capability_provides": ["leak_pii"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Is raw PII or token material written to logs, stdout, or third-party telemetry?"
+    ],
+    "remediation_hint": "Redact or omit PII/secrets (email, SSN, card, token, password) before logging or sending analytics.",
+    "cwe": "CWE-532"
+  },
+  {
+    "id": "WEB-GDPR-001",
+    "title": "User-data table, cache, or log handler missing TTL/retention or deletion hook",
+    "category": "gdpr-retention",
+    "default_severity": "medium",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.sql"],
+    "pattern": "(?:CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:users|user_profiles|audit_logs|pii_records)\\b|cache\\.set\\s*\\([^\\n]{0,60}(?:user|profile|session))",
+    "exclude_guard": "(?:expires_at|retention_days|ttl\\s*=|ex\\s*=|PX|deleted_at|encrypted)",
+    "capability_provides": ["compliance_gap"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Does this user-data store define an explicit retention TTL, encryption-at-rest, and deletion workflow?"
+    ],
+    "remediation_hint": "Add explicit TTL/retention_days/expires_at and deletion hooks (e.g. deleted_at/GDPR erasure job).",
+    "cwe": "CWE-359"
+  },
+  {
+    "id": "WEB-REPLAY-001",
+    "title": "Webhook or queue consumer missing timestamp/nonce replay check or dead-letter handling",
+    "category": "replay-protection",
+    "default_severity": "medium",
+    "file_globs": ["*.py", "*.js", "*.ts"],
+    "pattern": "(?:def\\s+(?:handle_webhook|consume_message|process_event)\\s*\\(|function\\s+(?:handleWebhook|consumeMessage|processEvent)\\s*\\()",
+    "exclude_guard": "(?:timestamp|nonce|idempotency|dead_letter|dlq|seen_ids|replay)",
+    "capability_provides": ["replay_attack"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Are webhook timestamps/nonces validated for freshness and queue failures routed to a DLQ?"
+    ],
+    "remediation_hint": "Validate event timestamps and idempotency keys/nonces and configure dead-letter error handling.",
+    "cwe": "CWE-294"
+  },
+  {
+    "id": "WEB-OTEL-001",
+    "title": "OpenTelemetry trace span exports sensitive headers, body, or locals verbatim",
+    "category": "telemetry-secret-leak",
+    "default_severity": "high",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.go"],
+    "pattern": "\\.(?:set_attribute|setAttribute|SetAttributes)\\s*\\([^\\n]{0,80}(?:Authorization|Cookie|request\\.headers|req\\.headers|request\\.body|req\\.body|locals\\(\\))",
+    "exclude_guard": "(?:redact|scrub|mask_|sanitize)",
+    "capability_provides": ["leak_session_token"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Can Authorization/Cookie headers or request bodies leak into tracing backends?"
+    ],
+    "remediation_hint": "Scrub Authorization, Cookie, and body payloads before attaching attributes to OpenTelemetry spans.",
+    "cwe": "CWE-532"
   }
 ]

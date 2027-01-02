@@ -32,3 +32,10 @@
   entry: python shared/audit_agent_configs.py --repo . --fail-on high
   language: system
   pass_filenames: false
+
+- id: appsec-autofix-check
+  name: AppSec High-Confidence Autofix Check
+  description: Check repo for high-confidence autofixable security issues without modifying files (exits 2 if found).
+  entry: python shared/autofix.py --repo . --check --min-confidence high
+  language: system
+  pass_filenames: false

@@ -224,6 +224,11 @@ def _print_help() -> None:
         "  lsp                 Zero-dep stdio LSP server emitting inline diagnostics & code actions",
         "  aggregate           Merge multi-repo SARIF/posture JSONs into org score & Markdown/CSV leaderboard",
         "  explain <RULE_ID>   Print rule regex, CWE, guard, remediation hint, and minimal repro snippet",
+        "  dev-audit           Audit local .git/hooks, .envrc, .npmrc, and pip.conf",
+        "  export-vectors      Export all rules + TP/FP fixtures as portable JSON test vectors",
+        "  serve --local       Loopback-only (127.0.0.1) HTTP interactive review viewer",
+        "  hotspots            Rank top-5 code-churn x finding-density hotspot files",
+        "  check-csp           Offline Content-Security-Policy evaluator (string/HTML/file)",
         "  exit-codes [--json] Print standardized deterministic exit-code matrix (0/1/2/3)",
         "",
         "Engine subcommands (pass --help after any subcommand for native flags):",
@@ -915,6 +920,7 @@ def _cmd_baseline(argv: list[str]) -> int:
     parser.add_argument("--warn-days", type=int, default=30, help="Warn when entry expires within N days (default: 30).")
     parser.add_argument("--as-of", default="", help="Optional ISO reference date (YYYY-MM-DD) for deterministic checks.")
     parser.add_argument("--json", action="store_true", help="Emit JSON report.")
+    parser.add_argument("--webhook-format", default="none", choices=("none", "slack", "generic"), help="Emit Slack or generic webhook JSON payload for expiring/expired entries.")
     parser.add_argument("--fail-on-expired", action="store_true", help="Exit 2 if any entry is expired.")
     parser.add_argument("--fail-on-expiring", action="store_true", help="Exit 2 if any entry is expired or nearing expiration.")
     args = parser.parse_args(argv[1:])
@@ -985,7 +991,16 @@ def _cmd_baseline(argv: list[str]) -> int:
         "total": len(entries_out),
         "entries": entries_out,
     }
-    if args.json:
+    if args.webhook_format != "none":
+        alert_items = [e for e in entries_out if e["status"] in ("expired", "expiring_soon")]
+        lines_txt = [f"- `{e['rule_id']}` `{e['file']}:{e['line']}` ({e['status']}, days={e['days_to_expiry']}, owner={e['owner'] or 'unset'})" for e in alert_items]
+        msg = f"AppSec baseline expiry alert: {len(alert_items)} item(s) expired or expiring within {args.warn_days}d.\n" + "\n".join(lines_txt)
+        if args.webhook_format == "slack":
+            payload_out: dict[str, object] = {"text": msg, "blocks": [{"type": "section", "text": {"type": "mrkdwn", "text": msg}}]}
+        else:
+            payload_out = {"event": "baseline_expiry", "count": len(alert_items), "warn_days": args.warn_days, "items": alert_items, "message": msg}
+        print(json.dumps(payload_out, indent=2))
+    elif args.json:
         print(json.dumps(report, indent=2))
     else:
         print(
@@ -1680,6 +1695,254 @@ def _cmd_lsp(argv: list[str]) -> int:
     return 0
 
 
+def _cmd_dev_audit(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec dev-audit", description="Audit .git/hooks, .envrc, .npmrc, and pip.conf for local hardening issues.")
+    parser.add_argument("--repo", default=".", help="Target repository directory.")
+    parser.add_argument("--json", action="store_true", help="Emit JSON report.")
+    args = parser.parse_args(argv)
+
+    repo = Path(args.repo).resolve()
+    findings: list[dict[str, object]] = []
+    hooks_dir = repo / ".git" / "hooks"
+    if hooks_dir.is_dir():
+        for hf in sorted(hooks_dir.iterdir()):
+            if hf.is_file() and not hf.name.endswith(".sample"):
+                txt = hf.read_text(encoding="utf-8", errors="replace")
+                if re.search(r"(?i)(?:curl|wget|powershell|eval\s+|base64)", txt):
+                    findings.append({"rule_id": "DEV-HOOK-001", "severity": "high", "file": f".git/hooks/{hf.name}", "title": f"Suspicious auto-exec command in git hook: {hf.name}"})
+    envrc = repo / ".envrc"
+    if envrc.is_file():
+        txt = envrc.read_text(encoding="utf-8", errors="replace")
+        if re.search(r"(?i)(?:curl|wget|eval\s+|API_KEY=|SECRET=|TOKEN=)", txt):
+            findings.append({"rule_id": "DEV-ENVRC-001", "severity": "high", "file": ".envrc", "title": "Potential leaked secret or remote exec in direnv .envrc"})
+    npmrc = repo / ".npmrc"
+    if npmrc.is_file():
+        txt = npmrc.read_text(encoding="utf-8", errors="replace")
+        if re.search(r"(?i)registry\s*=\s*http://", txt):
+            findings.append({"rule_id": "DEV-NPMRC-001", "severity": "high", "file": ".npmrc", "title": "Insecure plaintext http:// npm registry configured in .npmrc"})
+        if re.search(r"_authToken\s*=\s*[^\s$]+", txt):
+            findings.append({"rule_id": "DEV-NPMRC-002", "severity": "critical", "file": ".npmrc", "title": "Hardcoded _authToken in .npmrc"})
+    pipconf = repo / "pip.conf"
+    if pipconf.is_file():
+        txt = pipconf.read_text(encoding="utf-8", errors="replace")
+        if re.search(r"(?i)(?:index-url\s*=\s*http://|trusted-host\s*=)", txt):
+            findings.append({"rule_id": "DEV-PIP-001", "severity": "high", "file": "pip.conf", "title": "Insecure http:// index-url or trusted-host bypass in pip.conf"})
+    rep = {"schema_version": "1.0.0", "finding_count": len(findings), "findings": findings}
+    if args.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        print(f"DEV_AUDIT: findings={len(findings)}")
+        for f in findings:
+            print(f"  [{str(f['severity']).upper()}] {f['rule_id']} {f['file']}: {f['title']}")
+    return 0
+
+
+def _cmd_export_vectors(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec export-vectors", description="Export deterministic rule TP/FP test vectors as portable JSON.")
+    parser.add_argument("--out", required=True, help="Output JSON path.")
+    args = parser.parse_args(argv)
+
+    shared_dir = _ensure_shared_on_path()
+    root = Path(__file__).resolve().parent
+    packs_dir = shared_dir / "rule_packs"
+    fix_root = root / "evals" / "fixtures"
+    vectors: list[dict[str, object]] = []
+    for pf in sorted(packs_dir.glob("*.json")):
+        for r in json.loads(pf.read_text(encoding="utf-8")):
+            rid = r["id"]
+            fdir = fix_root / pf.stem / rid
+            tp_text = ""
+            fp_text = ""
+            ext = ""
+            if fdir.is_dir():
+                vfiles = sorted(fdir.glob("vulnerable.*"))
+                pfiles = sorted(fdir.glob("patched.*"))
+                if vfiles:
+                    tp_text = vfiles[0].read_text(encoding="utf-8", errors="replace")
+                    ext = vfiles[0].name
+                if pfiles:
+                    fp_text = pfiles[0].read_text(encoding="utf-8", errors="replace")
+            vectors.append({
+                "id": rid,
+                "pack": pf.stem,
+                "cwe": r.get("cwe", ""),
+                "severity": r.get("default_severity", ""),
+                "pattern": r.get("pattern", ""),
+                "exclude_guard": r.get("exclude_guard"),
+                "filename": ext,
+                "vulnerable": tp_text,
+                "patched": fp_text,
+            })
+    payload = {"schema_version": "1.0.0", "vector_count": len(vectors), "vectors": vectors}
+    out_p = Path(args.out).resolve()
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out_p.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    print(f"EXPORTED_VECTORS: count={len(vectors)} out={out_p}")
+    return 0
+
+
+def _cmd_serve(argv: list[str]) -> int:
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    parser = argparse.ArgumentParser(prog="appsec serve", description="Loopback-only (127.0.0.1) interactive HTML review viewer.")
+    parser.add_argument("--local", action="store_true", help="Bind strictly to 127.0.0.1 (enforced always).")
+    parser.add_argument("--repo", default=".", help="Repository directory to scan when --report is omitted.")
+    parser.add_argument("--report", default="", help="Optional pre-generated HTML or findings JSON report.")
+    parser.add_argument("--port", type=int, default=8765, help="Local port (default: 8765).")
+    parser.add_argument("--once", action="store_true", help="Build viewer HTML, verify loopback bind, and exit.")
+    args = parser.parse_args(argv)
+
+    _ensure_shared_on_path()
+    from export_sarif import build_html_report, to_schema_findings  # noqa: E402
+    from scan_rules import _collect_files, _load_rule_packs, _to_findings, scan_repo  # noqa: E402
+
+    if args.report and Path(args.report).is_file():
+        rp = Path(args.report)
+        if rp.suffix.lower() == ".html":
+            html_bytes = rp.read_bytes()
+        else:
+            raw = json.loads(rp.read_text(encoding="utf-8"))
+            recs = raw.get("findings", raw.get("candidates", raw)) if isinstance(raw, dict) else raw
+            html_bytes = build_html_report(to_schema_findings(recs if isinstance(recs, list) else [], rp.stem)).encode("utf-8")
+    else:
+        repo = Path(args.repo).resolve()
+        cands, _ = scan_repo(repo, repo.name, _collect_files(repo, None), _load_rule_packs("auto", None), set())
+        html_bytes = build_html_report(_to_findings(cands, repo.name), repo_name=repo.name).encode("utf-8")
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'self' 'unsafe-inline'")
+            self.end_headers()
+            self.wfile.write(html_bytes)
+
+        def log_message(self, format: str, *a: object) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", args.port), _Handler)
+    actual_port = server.server_address[1]
+    print(f"SERVE_LOCAL: url=http://127.0.0.1:{actual_port}/ bytes={len(html_bytes)}")
+    if args.once:
+        server.server_close()
+        return 0
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+def _cmd_hotspots(argv: list[str]) -> int:
+    import subprocess as _sp
+
+    parser = argparse.ArgumentParser(prog="appsec hotspots", description="Rank top-5 riskiest files by git code churn x finding count.")
+    parser.add_argument("--repo", default=".", help="Repository directory.")
+    parser.add_argument("--top", type=int, default=5, help="Number of hotspot files to return (default: 5).")
+    parser.add_argument("--max-commits", type=int, default=100, help="Commits inspected for churn (default: 100).")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output.")
+    args = parser.parse_args(argv)
+
+    repo = Path(args.repo).resolve()
+    if not repo.is_dir():
+        print(f"ERROR: repo directory not found: {repo}", file=sys.stderr)
+        return 1
+    _ensure_shared_on_path()
+    from scan_rules import _collect_files, _load_rule_packs, scan_repo  # noqa: E402
+
+    churn: dict[str, int] = {}
+    if (repo / ".git").exists():
+        proc = _sp.run(
+            ["git", "log", f"-n{max(1, args.max_commits)}", "--name-only", "--pretty=format:"],
+            cwd=repo,
+            shell=False,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            for ln in proc.stdout.splitlines():
+                p = ln.strip().replace("\\", "/")
+                if p:
+                    churn[p] = churn.get(p, 0) + 1
+
+    cands, _ = scan_repo(repo, repo.name, _collect_files(repo, None), _load_rule_packs("auto", None), set())
+    finding_counts: dict[str, int] = {}
+    for c in cands:
+        fp = str(c["file"]).replace("\\", "/")
+        finding_counts[fp] = finding_counts.get(fp, 0) + 1
+
+    rows = []
+    for fp, fcnt in finding_counts.items():
+        ch = max(1, churn.get(fp, 0))
+        rows.append({"file": fp, "findings": fcnt, "churn_commits": churn.get(fp, 0), "hotspot_score": fcnt * ch})
+    rows.sort(key=lambda r: (-int(r["hotspot_score"]), -int(r["findings"]), str(r["file"])))
+    top_rows = rows[: max(1, args.top)]
+    if args.json:
+        print(json.dumps({"schema_version": "1.0.0", "hotspots": top_rows}, indent=2))
+    else:
+        print(f"HOTSPOTS: top={len(top_rows)} repo={repo.name}")
+        for r in top_rows:
+            print(f"  score={r['hotspot_score']:>4}  findings={r['findings']:>2}  churn={r['churn_commits']:>3}  {r['file']}")
+    return 0
+
+
+def _cmd_check_csp(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec check-csp", description="Offline Content-Security-Policy evaluator.")
+    parser.add_argument("--policy", default="", help="Raw CSP header value string.")
+    parser.add_argument("--file", default="", help="HTML/config file to extract CSP from.")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output.")
+    args = parser.parse_args(argv)
+
+    policies: list[str] = []
+    if args.policy:
+        policies.append(args.policy.strip())
+    elif args.file:
+        fp = Path(args.file).resolve()
+        if not fp.is_file():
+            print(f"ERROR: file not found: {fp}", file=sys.stderr)
+            return 1
+        txt = fp.read_text(encoding="utf-8", errors="replace")
+        for m in re.finditer(r'(?i)(?:content-security-policy["\']?\s*[:=]\s*["\']([^"\']+)["\']|http-equiv=["\']Content-Security-Policy["\'][^>]*content=["\']([^"\']+)["\'])', txt):
+            policies.append((m.group(1) or m.group(2) or "").strip())
+    else:
+        print("ERROR: supply --policy '...' or --file <path>.", file=sys.stderr)
+        return 1
+
+    issues: list[dict[str, str]] = []
+    for csp in policies:
+        dirs: dict[str, str] = {}
+        for part in csp.split(";"):
+            toks = part.strip().split()
+            if toks:
+                dirs[toks[0].lower()] = " ".join(toks[1:]).lower()
+        for dname, val in dirs.items():
+            if "'unsafe-inline'" in val:
+                issues.append({"rule_id": "CSP-UNSAFE-INLINE-001", "severity": "high", "directive": dname, "detail": f"Directive '{dname}' allows 'unsafe-inline'"})
+            if "'unsafe-eval'" in val:
+                issues.append({"rule_id": "CSP-UNSAFE-EVAL-001", "severity": "high", "directive": dname, "detail": f"Directive '{dname}' allows 'unsafe-eval'"})
+        if "default-src" not in dirs or "*" in dirs.get("default-src", "").split():
+            issues.append({"rule_id": "CSP-DEFAULT-WILDCARD-001", "severity": "high", "directive": "default-src", "detail": "Missing or wildcard '*' default-src"})
+        if "frame-ancestors" not in dirs:
+            issues.append({"rule_id": "CSP-FRAME-ANCESTORS-001", "severity": "medium", "directive": "frame-ancestors", "detail": "Missing frame-ancestors clickjacking protection"})
+        if dirs.get("object-src", "") != "'none'":
+            issues.append({"rule_id": "CSP-OBJECT-SRC-001", "severity": "low", "directive": "object-src", "detail": "Recommended object-src 'none'"})
+
+    rep = {"schema_version": "1.0.0", "policies_checked": len(policies), "issue_count": len(issues), "issues": issues}
+    if args.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        print(f"CHECK_CSP: policies={len(policies)} issues={len(issues)}")
+        for i in issues:
+            print(f"  [{i['severity'].upper()}] {i['rule_id']} ({i['directive']}): {i['detail']}")
+    return 2 if any(i["severity"] == "high" for i in issues) else 0
+
+
 def _dispatch_module(subcmd: str, remaining_args: list[str]) -> int:
     spec = COMMAND_REGISTRY[subcmd]
     shared_dir = _resolve_shared_dir()
@@ -1784,6 +2047,21 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == "lsp":
         return _cmd_lsp(rest)
+
+    if cmd == "dev-audit":
+        return _cmd_dev_audit(rest)
+
+    if cmd == "export-vectors":
+        return _cmd_export_vectors(rest)
+
+    if cmd == "serve":
+        return _cmd_serve(rest)
+
+    if cmd == "hotspots":
+        return _cmd_hotspots(rest)
+
+    if cmd == "check-csp":
+        return _cmd_check_csp(rest)
 
     if cmd == "exit-codes":
         return _cmd_exit_codes(rest)

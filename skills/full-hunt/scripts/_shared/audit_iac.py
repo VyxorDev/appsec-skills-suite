@@ -182,6 +182,74 @@ def _audit_db_config(text: str, rel: str) -> list[dict[str, Any]]:
     return findings
 
 
+def _audit_mobile_manifest(text: str, rel: str) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    low = rel.lower()
+    if low.endswith("androidmanifest.xml"):
+        if re.search(r'android:debuggable\s*=\s*"true"', text):
+            findings.append({"rule_id": "MOB-ANDROID-001", "severity": "high", "cwe": "CWE-489", "file": rel, "line": 1, "title": "AndroidManifest enables android:debuggable='true'"})
+        if re.search(r'android:usesCleartextTraffic\s*=\s*"true"', text):
+            findings.append({"rule_id": "MOB-ANDROID-002", "severity": "high", "cwe": "CWE-319", "file": rel, "line": 1, "title": "AndroidManifest permits cleartext HTTP traffic"})
+        if re.search(r'android:allowBackup\s*=\s*"true"', text):
+            findings.append({"rule_id": "MOB-ANDROID-003", "severity": "medium", "cwe": "CWE-530", "file": rel, "line": 1, "title": "AndroidManifest permits android:allowBackup='true'"})
+        for m in re.finditer(r'<(?:activity|service|receiver)\b[^>]*android:exported\s*=\s*"true"[^>]*>', text):
+            if "android:permission" not in m.group(0):
+                ln = text.count("\n", 0, m.start()) + 1
+                findings.append({"rule_id": "MOB-ANDROID-004", "severity": "high", "cwe": "CWE-926", "file": rel, "line": ln, "title": "Exported Android component lacks android:permission"})
+    elif low.endswith("info.plist"):
+        if re.search(r"<key>\s*NSAllowsArbitraryLoads\s*</key>\s*<true\s*/>", text, re.DOTALL):
+            findings.append({"rule_id": "MOB-IOS-001", "severity": "high", "cwe": "CWE-319", "file": rel, "line": 1, "title": "iOS Info.plist disables App Transport Security (NSAllowsArbitraryLoads=true)"})
+    return findings
+
+
+def _audit_serverless(text: str, rel: str) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    for idx, line in enumerate(text.splitlines(), start=1):
+        st = line.strip()
+        if st.startswith("#"):
+            continue
+        if re.search(r"(?i)AuthType\s*:\s*[\"']?NONE[\"']?", st):
+            findings.append({"rule_id": "IAC-SL-PUB-001", "severity": "high", "cwe": "CWE-306", "file": rel, "line": idx, "title": f"Serverless Function URL allows unauthenticated access: {st}"})
+        if re.search(r"""(?i)Resource\s*:\s*["']\*["']""", st):
+            findings.append({"rule_id": "IAC-SL-IAM-001", "severity": "high", "cwe": "CWE-250", "file": rel, "line": idx, "title": f"Wildcard IAM Resource '*' in serverless config: {st}"})
+        if re.search(r"""(?i)\b[A-Z0-9_]*(?:API_?KEY|SECRET|PASSWORD|TOKEN)[A-Z0-9_]*\s*[:=]\s*["'][^"'${\s]{8,}["']""", st):
+            findings.append({"rule_id": "IAC-SL-SECRET-001", "severity": "high", "cwe": "CWE-798", "file": rel, "line": idx, "title": "Plaintext secret literal in serverless/worker environment config"})
+    return findings
+
+
+def _audit_helm_or_kustomize(text: str, rel: str) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    if re.search(r"(?i)image\s*:\s*[^\s\"']+:latest\b", text):
+        findings.append({"rule_id": "IAC-HELM-LATEST-001", "severity": "medium", "cwe": "CWE-829", "file": rel, "line": 1, "title": "Helm/Kustomize template references mutable ':latest' image tag"})
+    if re.search(r"\bcontainers\s*:", text) and not re.search(r"\blimits\s*:", text):
+        findings.append({"rule_id": "IAC-HELM-LIMITS-001", "severity": "medium", "cwe": "CWE-770", "file": rel, "line": 1, "title": "Helm/Kustomize container spec missing resources.limits"})
+    if re.search(r"\bprivileged\s*:\s*true\b", text):
+        findings.append({"rule_id": "IAC-HELM-PRIV-001", "severity": "critical", "cwe": "CWE-250", "file": rel, "line": 1, "title": "Helm/Kustomize template enables privileged: true"})
+    if re.search(r"kind\s*:\s*(?:Deployment|StatefulSet|Pod)", text) and "automountServiceAccountToken: false" not in text:
+        findings.append({"rule_id": "IAC-HELM-SATOKEN-001", "severity": "low", "cwe": "CWE-250", "file": rel, "line": 1, "title": "Helm/Kustomize workload omits automountServiceAccountToken: false"})
+    return findings
+
+
+def _audit_dns_config(text: str, rel: str) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    has_spf = bool(re.search(r"v=spf1", text, re.IGNORECASE))
+    has_dmarc_reject = bool(re.search(r"v=DMARC1[^\n]*p=reject", text, re.IGNORECASE))
+    has_caa = bool(re.search(r"\bCAA\b", text))
+    has_dkim = bool(re.search(r"_domainkey", text, re.IGNORECASE))
+    if not has_spf:
+        findings.append({"rule_id": "DNS-SPF-001", "severity": "medium", "cwe": "CWE-290", "file": rel, "line": 1, "title": "DNS zone/config missing SPF record (v=spf1)"})
+    if not has_dkim:
+        findings.append({"rule_id": "DNS-DKIM-001", "severity": "low", "cwe": "CWE-290", "file": rel, "line": 1, "title": "DNS zone/config missing DKIM selector (_domainkey)"})
+    if not has_dmarc_reject:
+        findings.append({"rule_id": "DNS-DMARC-001", "severity": "medium", "cwe": "CWE-290", "file": rel, "line": 1, "title": "DNS zone/config missing strict DMARC policy (p=reject)"})
+    if not has_caa:
+        findings.append({"rule_id": "DNS-CAA-001", "severity": "low", "cwe": "CWE-295", "file": rel, "line": 1, "title": "DNS zone/config missing CAA certificate-issuance record"})
+    for idx, line in enumerate(text.splitlines(), start=1):
+        if re.search(r"(?i)\bCNAME\b[^\n]*(?:github\.io|s3\.amazonaws\.com|herokuapp\.com|azurewebsites\.net)", line):
+            findings.append({"rule_id": "DNS-TAKEOVER-001", "severity": "high", "cwe": "CWE-350", "file": rel, "line": idx, "title": f"Potential dangling CNAME subdomain takeover target: {line.strip()}"})
+    return findings
+
+
 def _audit_terraform(text: str, rel: str) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     # Check ingress blocks with non-443 port + 0.0.0.0/0 or ::/0
@@ -620,6 +688,17 @@ def audit_iac_repo(repo: Path, include_tests: bool = False) -> tuple[list[dict[s
                 text = full.read_text(encoding="utf-8", errors="replace")
                 tf_files.append((rel, text))
                 findings.extend(_audit_terraform(text, rel))
+                if "aws_route53_record" in text or "cloudflare_record" in text:
+                    findings.extend(_audit_dns_config(text, rel))
+            elif low in ("androidmanifest.xml", "info.plist"):
+                files_checked += 1
+                findings.extend(_audit_mobile_manifest(full.read_text(encoding="utf-8", errors="replace"), rel))
+            elif low in ("serverless.yml", "serverless.yaml", "wrangler.toml", "template.yaml", "template.yml"):
+                files_checked += 1
+                findings.extend(_audit_serverless(full.read_text(encoding="utf-8", errors="replace"), rel))
+            elif low.endswith(".zone"):
+                files_checked += 1
+                findings.extend(_audit_dns_config(full.read_text(encoding="utf-8", errors="replace"), rel))
             elif low.endswith((".conf", ".htaccess")) or low in ("caddyfile", "nginx.conf", "httpd.conf", "apache2.conf", "pg_hba.conf"):
                 files_checked += 1
                 text = full.read_text(encoding="utf-8", errors="replace")
@@ -633,6 +712,9 @@ def audit_iac_repo(repo: Path, include_tests: bool = False) -> tuple[list[dict[s
             elif low.endswith((".yml", ".yaml")):
                 text = full.read_text(encoding="utf-8", errors="replace")
                 findings.extend(_check_yaml_anchor_bomb(text, rel))
+                if "/templates/" in f"/{rel.lower()}" or low == "kustomization.yaml":
+                    files_checked += 1
+                    findings.extend(_audit_helm_or_kustomize(text, rel))
                 if ("apiVersion:" in text and "kind:" in text) or re.search(r"^services\s*:", text, re.MULTILINE):
                     files_checked += 1
                     if "apiVersion:" in text and "kind:" in text:

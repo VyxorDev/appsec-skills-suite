@@ -247,6 +247,70 @@ def _audit_graphql_config(text: str, rel: str) -> list[dict[str, Any]]:
                     "title": f"GraphQL introspection or playground enabled: {line.strip()}",
                 }
             )
+    if re.search(r"(?i)(?:ApolloServer|GraphQLSchema|strawberry\.Schema|graphene\.Schema)", text):
+        if not re.search(r"(?i)(?:depthLimit|queryComplexity|maxDepth|costLimit|QueryDepthLimiter)", text):
+            findings.append(
+                {
+                    "rule_id": "API-GQL-DEPTH-001",
+                    "severity": "medium",
+                    "owasp_api": "API4",
+                    "file": rel,
+                    "line": 1,
+                    "title": "GraphQL server/schema missing query depth or complexity limit",
+                }
+            )
+    return findings
+
+
+def _audit_proto_contract(text: str, rel: str) -> list[dict[str, Any]]:
+    """Audit Protobuf/gRPC .proto contracts for unauthenticated RPCs and unbounded repeated/bytes fields."""
+    findings: list[dict[str, Any]] = []
+    for idx, line in enumerate(text.splitlines(), start=1):
+        st = line.strip()
+        if st.startswith("//"):
+            continue
+        if re.search(r"\brpc\s+[A-Za-z_]\w*\s*\(", st):
+            prev = text.splitlines()[idx - 2] if idx >= 2 else ""
+            if not re.search(r"(?i)(?:auth|role|permission|public|unauthenticated)", f"{prev} {st}"):
+                findings.append(
+                    {
+                        "rule_id": "API-GRPC-AUTH-001",
+                        "severity": "medium",
+                        "owasp_api": "API2",
+                        "file": rel,
+                        "line": idx,
+                        "title": f"gRPC RPC method lacks explicit auth annotation/comment: {st}",
+                    }
+                )
+        if re.search(r"\b(?:repeated|bytes)\s+[A-Za-z_][A-Za-z0-9_.]*\s*=", st) or re.search(r"\brepeated\s+[A-Za-z_][A-Za-z0-9_.]*\s+[A-Za-z_]", st) or re.search(r"\bbytes\s+[A-Za-z_][A-Za-z0-9_]*\s*=", st):
+            if not re.search(r"(?i)(?:max_items|max_len|validate\.rules)", st):
+                findings.append(
+                    {
+                        "rule_id": "API-PROTO-LIMIT-001",
+                        "severity": "low",
+                        "owasp_api": "API4",
+                        "file": rel,
+                        "line": idx,
+                        "title": f"Unbounded Protobuf repeated/bytes field missing validation constraint: {st}",
+                    }
+                )
+    return findings
+
+
+def _audit_grpc_code(text: str, rel: str) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    for idx, line in enumerate(text.splitlines(), start=1):
+        if re.search(r"(?:grpc\.insecure_channel|insecure\.NewCredentials|grpc\.WithInsecure\(|ChannelCredentials\.createInsecure)", line):
+            findings.append(
+                {
+                    "rule_id": "API-GRPC-TLS-001",
+                    "severity": "high",
+                    "owasp_api": "API8",
+                    "file": rel,
+                    "line": idx,
+                    "title": f"Insecure plaintext gRPC channel/credentials: {line.strip()}",
+                }
+            )
     return findings
 
 
@@ -283,6 +347,12 @@ def audit_api_repo(repo: Path, include_tests: bool = False) -> tuple[list[dict[s
             elif low.endswith((".js", ".ts", ".py")) and "graphql" in low:
                 files_checked += 1
                 findings.extend(_audit_graphql_config(full.read_text(encoding="utf-8", errors="replace"), rel))
+            elif low.endswith(".proto"):
+                files_checked += 1
+                findings.extend(_audit_proto_contract(full.read_text(encoding="utf-8", errors="replace"), rel))
+            elif low.endswith((".py", ".go", ".js", ".ts")) and "grpc" in low:
+                files_checked += 1
+                findings.extend(_audit_grpc_code(full.read_text(encoding="utf-8", errors="replace"), rel))
     return findings, files_checked
 
 

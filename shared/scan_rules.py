@@ -371,16 +371,22 @@ def _check_inline_suppression(raw_lines: list[str], line_no: int, rule_id: str) 
 
 
 def _load_baseline_entries(
-    baseline_path: str | None,
+    baseline_path: str | list[str] | None,
     as_of: datetime.date | None = None,
     policy_baseline: dict[str, Any] | None = None,
 ) -> tuple[set[str], list[dict[str, Any]]]:
-    """Return (active_fps, expired_or_invalid_entries)."""
+    """Return (active_fps, expired_or_invalid_entries). Supports layered org+repo+dir comma/list paths."""
     if not baseline_path:
         return set(), []
-    data = json.loads(Path(baseline_path).resolve().read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
-        raise ValueError("--baseline JSON must be an object with an 'entries' array.")
+    raw_list = [baseline_path] if isinstance(baseline_path, str) else list(baseline_path)
+    paths: list[str] = []
+    for item in raw_list:
+        for tok in str(item).split(","):
+            if tok.strip():
+                paths.append(tok.strip())
+    if not paths:
+        return set(), []
+
     today = as_of or datetime.date.today()
     pb = policy_baseline or {}
     max_age_days = pb.get("max_age_days")
@@ -389,50 +395,56 @@ def _load_baseline_entries(
 
     fps: set[str] = set()
     expired: list[dict[str, Any]] = []
-    for entry in data["entries"]:
-        if not isinstance(entry, dict) or not isinstance(entry.get("fingerprint"), str):
-            continue
-        fp = entry["fingerprint"]
-        reasons: list[str] = []
+    for bp_str in paths:
+        data = json.loads(Path(bp_str).resolve().read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+            raise ValueError("--baseline JSON must be an object with an 'entries' array.")
+        layer = str(data.get("layer") or Path(bp_str).name)
+        for entry in data["entries"]:
+            if not isinstance(entry, dict) or not isinstance(entry.get("fingerprint"), str):
+                continue
+            fp = entry["fingerprint"]
+            reasons: list[str] = []
 
-        exp_raw = entry.get("expires_at")
-        if isinstance(exp_raw, str) and exp_raw.strip():
-            try:
-                exp_date = datetime.date.fromisoformat(exp_raw.strip()[:10])
-                if exp_date < today:
-                    reasons.append(f"expired_on:{exp_date.isoformat()}")
-            except ValueError:
-                reasons.append(f"invalid_expires_at:{exp_raw}")
+            exp_raw = entry.get("expires_at")
+            if isinstance(exp_raw, str) and exp_raw.strip():
+                try:
+                    exp_date = datetime.date.fromisoformat(exp_raw.strip()[:10])
+                    if exp_date < today:
+                        reasons.append(f"expired_on:{exp_date.isoformat()}")
+                except ValueError:
+                    reasons.append(f"invalid_expires_at:{exp_raw}")
 
-        added_raw = entry.get("added_at")
-        if isinstance(max_age_days, int) and isinstance(added_raw, str) and added_raw.strip():
-            try:
-                added_date = datetime.date.fromisoformat(added_raw.strip()[:10])
-                if (today - added_date).days > max_age_days:
-                    reasons.append(f"exceeded_max_age_days:{max_age_days}")
-            except ValueError:
-                pass
+            added_raw = entry.get("added_at")
+            if isinstance(max_age_days, int) and isinstance(added_raw, str) and added_raw.strip():
+                try:
+                    added_date = datetime.date.fromisoformat(added_raw.strip()[:10])
+                    if (today - added_date).days > max_age_days:
+                        reasons.append(f"exceeded_max_age_days:{max_age_days}")
+                except ValueError:
+                    pass
 
-        if require_reason and not str(entry.get("reason") or "").strip():
-            reasons.append("missing_reason")
-        if require_owner and not str(entry.get("owner") or "").strip():
-            reasons.append("missing_owner")
+            if require_reason and not str(entry.get("reason") or "").strip():
+                reasons.append("missing_reason")
+            if require_owner and not str(entry.get("owner") or "").strip():
+                reasons.append("missing_owner")
 
-        if reasons:
-            expired.append(
-                {
-                    "fingerprint": fp,
-                    "rule_id": entry.get("rule_id", ""),
-                    "file": entry.get("file", ""),
-                    "line": entry.get("line", 0),
-                    "owner": entry.get("owner", ""),
-                    "reason": entry.get("reason", ""),
-                    "expires_at": entry.get("expires_at", ""),
-                    "status_reasons": reasons,
-                }
-            )
-        else:
-            fps.add(fp)
+            if reasons:
+                expired.append(
+                    {
+                        "fingerprint": fp,
+                        "layer": layer,
+                        "rule_id": entry.get("rule_id", ""),
+                        "file": entry.get("file", ""),
+                        "line": entry.get("line", 0),
+                        "owner": entry.get("owner", ""),
+                        "reason": entry.get("reason", ""),
+                        "expires_at": entry.get("expires_at", ""),
+                        "status_reasons": reasons,
+                    }
+                )
+            else:
+                fps.add(fp)
     return fps, expired
 
 

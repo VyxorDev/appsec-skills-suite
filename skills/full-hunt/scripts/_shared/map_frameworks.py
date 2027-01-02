@@ -458,16 +458,106 @@ def build_repo_posture_matrix(
     return posture, render_markdown(posture)
 
 
+COMPLIANCE_CONTROLS: dict[str, list[dict[str, Any]]] = {
+    "soc2": [
+        {"id": "CC6.1", "title": "Logical access & authentication controls", "cwes": {"CWE-287", "CWE-306", "CWE-307", "CWE-347", "CWE-639", "CWE-798", "CWE-862"}},
+        {"id": "CC6.7", "title": "Encryption in transit & at rest", "cwes": {"CWE-295", "CWE-311", "CWE-312", "CWE-319", "CWE-327", "CWE-614"}},
+        {"id": "CC7.1", "title": "Vulnerability management & secure coding", "cwes": {"CWE-78", "CWE-79", "CWE-89", "CWE-94", "CWE-502", "CWE-918", "CWE-1336"}},
+        {"id": "CC8.1", "title": "Change management & CI/CD integrity", "cwes": {"CWE-494", "CWE-506", "CWE-829", "CWE-353"}},
+    ],
+    "iso27001": [
+        {"id": "A.8.2", "title": "Privileged access rights", "cwes": {"CWE-250", "CWE-269", "CWE-284", "CWE-862"}},
+        {"id": "A.8.24", "title": "Use of cryptography", "cwes": {"CWE-208", "CWE-327", "CWE-338", "CWE-916"}},
+        {"id": "A.8.28", "title": "Secure coding practices", "cwes": {"CWE-22", "CWE-78", "CWE-79", "CWE-89", "CWE-94", "CWE-120", "CWE-502"}},
+        {"id": "A.8.32", "title": "Change & supply-chain management", "cwes": {"CWE-494", "CWE-506", "CWE-829"}},
+    ],
+    "pci-dss": [
+        {"id": "Req-3.5", "title": "Protect stored cardholder/sensitive data", "cwes": {"CWE-311", "CWE-312", "CWE-359", "CWE-532", "CWE-798"}},
+        {"id": "Req-4.2", "title": "Strong cryptography during transmission", "cwes": {"CWE-295", "CWE-319", "CWE-327"}},
+        {"id": "Req-6.2", "title": "Bespoke software security (OWASP)", "cwes": {"CWE-22", "CWE-78", "CWE-79", "CWE-89", "CWE-94", "CWE-352", "CWE-502", "CWE-918"}},
+        {"id": "Req-8.3", "title": "Strong authentication & session protection", "cwes": {"CWE-307", "CWE-347", "CWE-614", "CWE-916"}},
+    ],
+}
+
+
+def map_compliance_evidence(findings: list[dict[str, Any]], *, repo_name: str = "target-repo", framework: str = "compliance") -> dict[str, Any]:
+    """Export SOC 2 / ISO 27001 / PCI-DSS control-by-control audit readiness table with linked artifacts."""
+    selected = list(COMPLIANCE_CONTROLS.keys()) if framework == "compliance" else [framework]
+    controls_out: list[dict[str, Any]] = []
+    passed = failed = 0
+    for fw_name in selected:
+        for ctrl in COMPLIANCE_CONTROLS.get(fw_name, []):
+            matched_files: list[str] = []
+            matched_ids: list[str] = []
+            for f in findings:
+                if not isinstance(f, dict):
+                    continue
+                cwe = str(f.get("cwe") or "").upper().strip()
+                if cwe in ctrl["cwes"]:
+                    target = f.get("target") if isinstance(f.get("target"), dict) else {}
+                    fp = str(f.get("file") or target.get("file") or "")
+                    if fp:
+                        matched_files.append(fp)
+                    matched_ids.append(str(f.get("rule_id") or f.get("id") or ""))
+            status = "fail" if matched_ids else "pass"
+            if status == "fail":
+                failed += 1
+            else:
+                passed += 1
+            controls_out.append({
+                "framework": fw_name,
+                "control_id": ctrl["id"],
+                "title": ctrl["title"],
+                "status": status,
+                "finding_count": len(matched_ids),
+                "linked_artifacts": sorted(set(matched_files))[:10],
+                "linked_rules": sorted(set(matched_ids))[:10],
+            })
+    total = passed + failed
+    score = int(round((passed / total) * 100)) if total else 100
+    return {
+        "schema_version": "1.0.0",
+        "repo": repo_name,
+        "framework": framework,
+        "overall_status": "fail" if failed else "pass",
+        "summary": {
+            "readiness_score": score,
+            "passed": passed,
+            "warned": 0,
+            "failed": failed,
+            "not_applicable": 0,
+            "deduped_count": 0,
+        },
+        "controls": controls_out,
+        "findings": findings,
+    }
+
+
+def render_compliance_markdown(posture: dict[str, Any]) -> str:
+    lines = [
+        f"## Audit Readiness — {posture['repo']} ({posture['framework']})",
+        "",
+        f"**Score:** {posture['summary']['readiness_score']}/100 | Pass: {posture['summary']['passed']} | Fail: {posture['summary']['failed']}",
+        "",
+        "| Framework | Control | Title | Status | Findings | Artifacts |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for c in posture.get("controls", []):
+        arts = ", ".join(f"`{a}`" for a in c["linked_artifacts"][:3]) or "-"
+        lines.append(f"| {c['framework'].upper()} | {c['control_id']} | {c['title']} | {c['status'].upper()} | {c['finding_count']} | {arts} |")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     _utf8_stdio()
     parser = argparse.ArgumentParser(
-        description="Map findings to OWASP Agentic Top 10 (2026 ASI01-ASI10) + NIST SP 800-218A."
+        description="Map findings to OWASP Agentic Top 10 (2026 ASI01-ASI10), NIST SP 800-218A, SOC 2, ISO 27001, and PCI-DSS."
     )
     parser.add_argument("--repo", required=True, help="Target repository directory.")
     parser.add_argument(
         "--framework",
         default="all",
-        choices=("owasp-agentic-2026", "nist-ai-ssdf", "all"),
+        choices=("owasp-agentic-2026", "nist-ai-ssdf", "all", "soc2", "iso27001", "pci-dss", "compliance"),
         help="Target compliance framework (default: all).",
     )
     parser.add_argument(
@@ -494,7 +584,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: repo directory not found: {repo}", file=sys.stderr)
         return 1
 
-    if args.inputs:
+    if args.framework in ("soc2", "iso27001", "pci-dss", "compliance"):
+        raw_findings = _load_input_findings([Path(p).resolve() for p in args.inputs]) if args.inputs else []
+        posture = map_compliance_evidence(raw_findings, repo_name=repo.name, framework=args.framework)
+        md = render_compliance_markdown(posture)
+    elif args.inputs:
         raw_findings = _load_input_findings([Path(p).resolve() for p in args.inputs])
         has_ai = _detect_ai_surface(repo)
         posture = map_findings_to_frameworks(
@@ -503,14 +597,14 @@ def main(argv: list[str] | None = None) -> int:
             framework=args.framework,
             has_ai_surface=has_ai,
         )
+        md = render_markdown(posture)
     else:
         posture, _ = build_repo_posture_matrix(
             repo,
             framework=args.framework,
             include_tests=bool(args.include_tests),
         )
-
-    md = render_markdown(posture)
+        md = render_markdown(posture)
     if args.out_json:
         oj = Path(args.out_json).resolve()
         oj.parent.mkdir(parents=True, exist_ok=True)

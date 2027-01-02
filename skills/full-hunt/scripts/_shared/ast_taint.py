@@ -68,6 +68,7 @@ class TaintState:
     sanitized_for: frozenset[str] = field(default_factory=frozenset)
     call_chain: tuple[str, ...] = field(default_factory=tuple)
     param_idx: int | None = None
+    classification: str = ""  # "", "pii", or "secret"
 
     def is_tainted_for(self, sink_tag: str) -> bool:
         if "all" in self.sanitized_for:
@@ -83,6 +84,7 @@ class TaintState:
             self.sanitized_for | tags,
             self.call_chain,
             self.param_idx,
+            self.classification,
         )
 
     def with_chain(self, caller: str) -> "TaintState":
@@ -94,6 +96,7 @@ class TaintState:
             self.sanitized_for,
             self.call_chain + (caller,),
             self.param_idx,
+            self.classification,
         )
 
 
@@ -152,6 +155,28 @@ def _dotted_name(node: ast.AST) -> str:
         parts.append(cur.id)
         return ".".join(reversed(parts))
     return ""
+
+
+_CLASSIFICATION_RE = re.compile(r"@(pii|secret)\b", re.IGNORECASE)
+
+
+def _line_classification(raw_lines: list[str], line_no: int) -> str:
+    for idx in (line_no - 1, line_no - 2):
+        if 0 <= idx < len(raw_lines):
+            m = _CLASSIFICATION_RE.search(raw_lines[idx])
+            if m:
+                return m.group(1).lower()
+    return ""
+
+
+def _escalate_severity(severity: str, cls_tag: str) -> str:
+    if not cls_tag:
+        return severity
+    order = ["info", "low", "medium", "high", "critical"]
+    if severity not in order:
+        return severity
+    idx = min(len(order) - 1, order.index(severity) + 1)
+    return order[idx]
 
 
 def _parse_inline_ignore(raw_lines: list[str], line_no: int, rule_id: str) -> bool:
@@ -589,9 +614,10 @@ def _analyze_scope(
             chain.insert(0, caller_label)
         if len(chain) > max_depth + 1:
             return
+        final_sev = _escalate_severity(severity, src_state.classification)
         rec: dict[str, Any] = {
             "rule_id": rule_id,
-            "severity": severity,
+            "severity": final_sev,
             "cwe": cwe,
             "title": title,
             "file": rel_path,
@@ -603,6 +629,8 @@ def _analyze_scope(
             "interprocedural": len(chain) > 1,
             "call_chain": chain,
         }
+        if src_state.classification:
+            rec["data_classification"] = src_state.classification
         if extra:
             rec.update(extra)
         findings.append(rec)
@@ -656,6 +684,15 @@ def _analyze_scope(
             taint = _eval(url_node)
             if taint is not None:
                 _emit_or_summarize("AST-SSRF-001", "high", "CWE-918", "ssrf", f"Tainted URL reaches {fn_name}()", taint, sink_line, fn_name)
+            return
+
+        # AST-CLASS-LEAK-001: @pii / @secret tagged variable leaves boundary via log/print/http
+        if fn_name in ("print", "logging.info", "logging.warning", "logging.error", "logger.info", "logger.debug", "logger.error") and call.args:
+            for a in call.args:
+                at = _eval(a)
+                if at is not None and at.classification in ("pii", "secret"):
+                    _emit_or_summarize("AST-CLASS-LEAK-001", "high", "CWE-532", "log", f"@{at.classification}-tagged data reaches {fn_name}()", at, sink_line, fn_name)
+                    break
             return
 
         # AST-PATH-001 (variable-bound confinement only!)
@@ -755,6 +792,12 @@ def _analyze_scope(
             return
         if isinstance(stmt, ast.Assign):
             taint = _eval(stmt.value)
+            cls_tag = _line_classification(raw_lines, getattr(stmt, "lineno", 1))
+            if cls_tag:
+                if taint is None:
+                    taint = TaintState(getattr(stmt, "lineno", 1), f"classified:{cls_tag}", frozenset(), (caller_label,), classification=cls_tag)
+                else:
+                    taint = TaintState(taint.source_line, taint.source_label, taint.sanitized_for, taint.call_chain, taint.param_idx, classification=cls_tag)
             # Track simple p2 = p1.resolve() alias for variable-bound confinement
             alias_src: str | None = None
             if isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Attribute) and stmt.value.func.attr == "resolve":
