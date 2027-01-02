@@ -38,7 +38,7 @@
       "*.yml",
       "*.yaml"
     ],
-    "pattern": "(?m)^[ \\t]*(?:-\\s*)?run\\s*:[^\\n]*(?:\\n[ \\t]+[^ \\t\\n][^\\n]*){0,15}?[^\\n]*\\$\\{\\{\\s*github\\.event\\.(?:issue|pull_request|comment|head_commit|commits|review)\\.[^}]+\\}\\}",
+    "pattern": "(?m)^[ \\t]*(?:-\\s*)?run\\s*:[^\\n]*(?:\\n[ \\t]+(?!\\s*(?:-\\s*)?(?:env|with|if|uses|name|permissions|steps|runs-on|timeout-minutes)\\s*:)[^ \\t\\n][^\\n]*){0,15}?[^\\n]*\\$\\{\\{\\s*github\\.event\\.(?:issue|pull_request|comment|head_commit|commits|review)\\.[^}]+\\}\\}",
     "exclude_guard": null,
     "capability_provides": [
       "rce"

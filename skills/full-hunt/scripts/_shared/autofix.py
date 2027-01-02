@@ -41,6 +41,18 @@ TRANSFORM_META: dict[str, dict[str, str]] = {
         "confidence": "high",
         "explanation": "Adds least-privilege top-level 'permissions: contents: read' to GitHub Actions workflow.",
     },
+    "gha:persist-credentials-false": {
+        "confidence": "high",
+        "explanation": "Sets 'persist-credentials: false' on actions/checkout step to avoid leaving tokens in .git/config.",
+    },
+    "py:requests.timeout": {
+        "confidence": "medium",
+        "explanation": "Adds explicit timeout=30 to single-line requests HTTP call to prevent indefinite hangs.",
+    },
+    "docker:non-root-user": {
+        "confidence": "high",
+        "explanation": "Adds 'USER 1000:1000' before CMD/ENTRYPOINT so the container does not run as root.",
+    },
 }
 
 
@@ -54,6 +66,7 @@ def _patch_confidence(transforms: list[str]) -> str:
 YAML_LOAD_RE = re.compile(r"\byaml\.load\s*\(([^,)\n]+)\)")
 MD5_SHA1_RE = re.compile(r"\bhashlib\.(?:md5|sha1)\s*\(")
 LOCALHOST_HTTP_RE = re.compile(r"(?i)^http://(?:localhost|127\.0\.0\.1|\[\:\:1\])(?::\d+)?(?:/|$)")
+REQUESTS_CALL_RE = re.compile(r"\b(requests\.(?:get|post|put|delete|patch|head)\s*\()([^()\n]+)\)")
 
 
 def _utf8_stdio() -> None:
@@ -75,15 +88,29 @@ def _transform_python(text: str) -> tuple[str, list[str]]:
 
     updated = YAML_LOAD_RE.sub(_fix_yaml, updated)
 
+    def _fix_requests_timeout(m: re.Match[str]) -> str:
+        inner = m.group(2)
+        if "timeout" in inner or inner.strip().endswith(","):
+            return m.group(0)
+        if re.match(r"^\s*['\"]https?://[^'\"\s]+['\"]\s*$", inner) or not inner.strip():
+            return m.group(0)
+        applied.append("py:requests.timeout")
+        return f"{m.group(1)}{inner}, timeout=30)"
+
     new_lines: list[str] = []
     for line in updated.splitlines(keepends=True):
+        stripped = line.lstrip()
+        if stripped.startswith((">>>", "#", "'", '"')):
+            new_lines.append(line)
+            continue
         if MD5_SHA1_RE.search(line) and "usedforsecurity=False" not in line.replace(" ", ""):
             new_line = MD5_SHA1_RE.sub("hashlib.sha256(", line)
             if new_line != line:
                 applied.append("py:hashlib.sha256")
-            new_lines.append(new_line)
-        else:
-            new_lines.append(line)
+            line = new_line
+        if "requests." in line and "timeout" not in line:
+            line = REQUESTS_CALL_RE.sub(_fix_requests_timeout, line)
+        new_lines.append(line)
     updated = "".join(new_lines)
     return updated, sorted(set(applied))
 
@@ -121,30 +148,75 @@ def _transform_json(text: str, fname_low: str) -> tuple[str, list[str]]:
     return json.dumps(data, indent=2) + "\n", sorted(set(applied))
 
 
-def _transform_workflow_yaml(text: str) -> tuple[str, list[str]]:
-    if re.search(r"^\s*permissions\s*:", text, re.MULTILINE):
+def _transform_dockerfile(text: str) -> tuple[str, list[str]]:
+    if not re.search(r"^\s*FROM\s+", text, re.MULTILINE):
+        return text, []
+    if re.search(r"^\s*USER\s+(?!root\b|0\b)\S+", text, re.MULTILINE):
         return text, []
     lines = text.splitlines(keepends=True)
-    if not lines:
-        return text, []
-    # Find top-level on: line and insert permissions block right after the on: section
-    on_idx = None
-    for idx, ln in enumerate(lines):
-        if re.match(r"^on\s*:", ln):
-            on_idx = idx
+    insert_at = len(lines)
+    for idx in range(len(lines) - 1, -1, -1):
+        if re.match(r"^\s*(?:CMD|ENTRYPOINT)\b", lines[idx]):
+            insert_at = idx
             break
-    if on_idx is None:
-        return text, []
-    insert_at = on_idx + 1
-    while insert_at < len(lines):
-        cur = lines[insert_at]
-        if cur.strip() == "" or cur.startswith((" ", "\t", "#")):
-            insert_at += 1
-        else:
-            break
-    perm_block = "permissions:\n  contents: read\n\n"
-    new_text = "".join(lines[:insert_at]) + perm_block + "".join(lines[insert_at:])
-    return new_text, ["gha:permissions-contents-read"]
+    new_lines = lines[:insert_at] + ["USER 1000:1000\n"] + lines[insert_at:]
+    return "".join(new_lines), ["docker:non-root-user"]
+
+
+def _transform_workflow_yaml(text: str) -> tuple[str, list[str]]:
+    applied: list[str] = []
+    updated = text
+    if not re.search(r"^\s*permissions\s*:", updated, re.MULTILINE):
+        lines = updated.splitlines(keepends=True)
+        on_idx = None
+        for idx, ln in enumerate(lines):
+            if re.match(r"^on\s*:", ln):
+                on_idx = idx
+                break
+        if on_idx is not None:
+            insert_at = on_idx + 1
+            while insert_at < len(lines):
+                cur = lines[insert_at]
+                if cur.strip() == "" or cur.startswith((" ", "\t", "#")):
+                    insert_at += 1
+                else:
+                    break
+            perm_block = "permissions:\n  contents: read\n\n"
+            updated = "".join(lines[:insert_at]) + perm_block + "".join(lines[insert_at:])
+            applied.append("gha:permissions-contents-read")
+
+    # Add persist-credentials: false on simple actions/checkout steps lacking a with: block
+    wf_lines = updated.splitlines(keepends=True)
+    out_lines: list[str] = []
+    i = 0
+    while i < len(wf_lines):
+        ln = wf_lines[i]
+        out_lines.append(ln)
+        m = re.match(r"^([ \t]*)-[ \t]+uses:[ \t]+actions/checkout@", ln)
+        if m:
+            step_indent = m.group(1)
+            prop_indent = step_indent + "  "
+            j = i + 1
+            has_with_or_persist = False
+            while j < len(wf_lines):
+                nxt = wf_lines[j]
+                if nxt.strip() == "" or nxt.lstrip().startswith("#"):
+                    j += 1
+                    continue
+                nxt_indent = nxt[: len(nxt) - len(nxt.lstrip(" \t"))]
+                if len(nxt_indent) <= len(step_indent):
+                    break
+                if re.match(r"^[ \t]*(?:with|persist-credentials)\s*:", nxt):
+                    has_with_or_persist = True
+                    break
+                j += 1
+            if not has_with_or_persist:
+                out_lines.append(f"{prop_indent}with:\n")
+                out_lines.append(f"{prop_indent}  persist-credentials: false\n")
+                applied.append("gha:persist-credentials-false")
+        i += 1
+    updated = "".join(out_lines)
+    return updated, sorted(set(applied))
 
 
 def propose_fixes(
@@ -191,6 +263,8 @@ def propose_fixes(
                     continue
             elif rel.lower().startswith(".github/workflows/") and low.endswith((".yml", ".yaml")):
                 new_text, transforms = _transform_workflow_yaml(raw)
+            elif low == "dockerfile" or low.startswith("dockerfile."):
+                new_text, transforms = _transform_dockerfile(raw)
 
             if transforms and new_text != raw:
                 conf = _patch_confidence(transforms)

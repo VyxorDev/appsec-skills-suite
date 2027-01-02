@@ -44,7 +44,7 @@ Actual output from this repo:
 
 ```text
 $ python appsec.py doctor
-DOCTOR: status=ok version=3.1.0 python=3.12.10 mode=repo-checkout packs=8 rules=51 schema_ok=True modules=29/29
+DOCTOR: status=ok version=3.2.0 python=3.12.10 mode=repo-checkout packs=8 rules=51 schema_ok=True modules=29/29
 
 $ python appsec.py posture --repo .
 POSTURE: score=100/100 checks_passed=6/6
@@ -52,7 +52,7 @@ POSTURE: score=100/100 checks_passed=6/6
 
 ## Why this exists
 
-Most AppSec scanners pull in heavy runtimes, Docker images, or hosted API keys, and still miss AI coding-agent risks like MCP tool poisoning, `.claude`/`.cursor` repo-open hooks, and slopsquatted dependencies. This repo keeps **29 shared modules**, **8 rule packs (51 rules)**, **21 read-only MCP tools**, **40/40 passing eval suites**, and the BOM/VEX generators in pure Python 3.11+ stdlib so everything runs offline in CI, `pre-commit`, or any local coding client.
+Most AppSec scanners pull in heavy runtimes, Docker images, or hosted API keys, and still miss AI coding-agent risks like MCP tool poisoning, `.claude`/`.cursor` repo-open hooks, and slopsquatted dependencies. This repo keeps **29 shared modules**, **8 rule packs (51 rules)**, **21 read-only MCP tools**, **41/41 passing eval suites**, and the BOM/VEX generators in pure Python 3.11+ stdlib so everything runs offline in CI, `pre-commit`, or any local coding client.
 
 ## How it fits together
 
@@ -100,7 +100,7 @@ flowchart LR
 
 | Area | Modules | Verified numbers |
 | --- | --- | --- |
-| SAST & AST taint | `scan_rules.py`, `ast_taint.py`, `comment_stripper.py` | 51 rules in 8 packs; inter-procedural Python v2 + JS/TS & Go cross-file index; 40/40 eval suites |
+| SAST & AST taint | `scan_rules.py`, `ast_taint.py`, `comment_stripper.py` | 51 rules in 8 packs; inter-procedural Python v2 + JS/TS & Go cross-file index; 41/41 eval suites |
 | AI & MCP supply-chain | `audit_agent_configs.py`, `mcp_audit.py`, `audit_nhi.py`, `check_deps.py`, `dep_reachability.py` | 21 read-only MCP tools; `mcp lock`/`verify`, poisoning, shadowing, NHI (`ASI03`), Auto-VEX & upgrade hints |
 | Secrets & CI/CD | `scan_secrets.py`, `audit_workflows.py` | Redacted signature + entropy scan; GHA SHA-pin & pwn-request checks |
 | API & IaC | `audit_api_contracts.py`, `audit_iac.py` | OpenAPI 3.x, GraphQL SDL, Dockerfile, Compose, K8s, Terraform |
@@ -165,7 +165,7 @@ jobs:
         with:
           fetch-depth: 0
       - id: appsec
-        uses: VyxorDev/appsec-skills-suite@v3.1.0
+        uses: VyxorDev/appsec-skills-suite@v3.2.0
         with:
           target: .
           fail-on: high
@@ -184,7 +184,7 @@ Defined in [.pre-commit-hooks.yaml](.pre-commit-hooks.yaml):
 ```yaml
 repos:
   - repo: https://github.com/VyxorDev/appsec-skills-suite
-    rev: v3.1.0
+    rev: v3.2.0
     hooks:
       - id: appsec-staged-scan
       - id: appsec-secrets
@@ -247,7 +247,7 @@ python scripts/build_checksums.py --verify
 ## Development and verification
 
 ```bash
-python run_all_evals.py                # 40/40 eval suites
+python run_all_evals.py                # 41/41 eval suites
 python shared/benchmark.py --show-packs # golden TP/FP precision/recall gate (all 8 packs)
 python evals/regression/run_evals.py   # 38/38 paired vulnerable/patched rules
 python scripts/sync_shared.py --check  # vendored skill copies match shared/

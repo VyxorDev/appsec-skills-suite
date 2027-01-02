@@ -51,6 +51,7 @@ SUITES: tuple[tuple[str, list[str]], ...] = (
     ("v29-hardening-units", [sys.executable, "evals/v29-hardening/run_evals.py"]),
     ("v3-release-checks", [sys.executable, "evals/v3-release/run_evals.py"]),
     ("redos-guard", [sys.executable, "evals/redos/run_evals.py"]),
+    ("v32-engineering-checks", [sys.executable, "evals/v32-engineering/run_evals.py"]),
 )
 
 

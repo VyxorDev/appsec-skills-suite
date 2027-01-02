@@ -42,8 +42,8 @@ def main() -> int:
     # 1. --version
     pv = _run(["--version"])
     assert pv.returncode == 0, pv.stderr
-    assert "3.1.0" in pv.stdout, pv.stdout
-    print("PASS: appsec.py --version prints 3.1.0 and exits 0")
+    assert "3.2.0" in pv.stdout, pv.stdout
+    print("PASS: appsec.py --version prints 3.2.0 and exits 0")
 
     # 2. list --json covers all 29 modules and every file exists
     pl = _run(["list", "--json"])
@@ -156,7 +156,7 @@ def main() -> int:
         assert len(out_lines) == 2, f"expected exactly 2 JSON-RPC lines on stdout, got {len(out_lines)}: {pmcp.stdout!r}"
         r1 = json.loads(out_lines[0])
         r2 = json.loads(out_lines[1])
-        assert r1["id"] == 1 and r1["result"]["serverInfo"]["version"] == "3.1.0", r1
+        assert r1["id"] == 1 and r1["result"]["serverInfo"]["version"] == "3.2.0", r1
         assert r2["id"] == 2 and len(r2["result"]["tools"]) > 0, r2
         print("PASS: mcp-serve stdio handshake clean with PYTHONUTF8=0 (2/2 JSON-RPC lines, 0 stray output)")
     finally:
@@ -166,7 +166,7 @@ def main() -> int:
     data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
     proj = data["project"]
     assert proj["name"] == "appsec-skills-suite", proj
-    assert proj["version"] == "3.1.0", proj
+    assert proj["version"] == "3.2.0", proj
     assert proj["requires-python"] == ">=3.11", proj
     assert proj["dependencies"] == [], proj
     scripts = proj["scripts"]

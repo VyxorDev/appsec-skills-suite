@@ -31,10 +31,10 @@ def main() -> int:
     # 1. server.json matches v3.0.0 and PyPI package identifier
     sj = json.loads(SERVER_JSON.read_text(encoding="utf-8"))
     assert sj["name"] == "io.github.VyxorDev/appsec-skills-suite", sj
-    assert sj["version"] == "3.1.0", sj
+    assert sj["version"] == "3.2.0", sj
     assert sj["packages"][0]["identifier"] == "appsec-skills-suite", sj
-    assert sj["packages"][0]["version"] == "3.1.0", sj
-    print("PASS: server.json valid and matches v3.1.0")
+    assert sj["packages"][0]["version"] == "3.2.0", sj
+    print("PASS: server.json valid and matches v3.2.0")
 
     with tempfile.TemporaryDirectory(prefix="appsec-v3-eval-") as tmp:
         tmp_dir = Path(tmp)
@@ -44,13 +44,13 @@ def main() -> int:
         p_init = _run(["init", "--target", "all", "--use", "uvx", "--out", str(init_dir), "--write", "--json"])
         assert p_init.returncode == 0, p_init.stderr
         init_data = json.loads(p_init.stdout)
-        assert init_data["version"] == "3.1.0" and init_data["wrote_files"] is True
+        assert init_data["version"] == "3.2.0" and init_data["wrote_files"] is True
         assert len(init_data["artifacts"]) == 4
         assert (init_dir / "mcp_config.json").is_file()
         assert (init_dir / ".mcp.json").is_file()
         assert (init_dir / ".cursor" / "mcp.json").is_file()
         gha_yml = (init_dir / ".github" / "workflows" / "appsec.yml").read_text(encoding="utf-8")
-        assert "VyxorDev/appsec-skills-suite@v3.1.0" in gha_yml
+        assert "VyxorDev/appsec-skills-suite@v3.2.0" in gha_yml
         mcp_cfg = json.loads((init_dir / "mcp_config.json").read_text(encoding="utf-8"))
         assert mcp_cfg["mcpServers"]["appsec-skills-suite"]["command"] == "uvx"
         print("PASS: appsec init generates MCP configs and SHA-pinned GHA workflow")

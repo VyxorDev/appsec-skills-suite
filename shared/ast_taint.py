@@ -207,8 +207,10 @@ def _is_source_expr(node: ast.AST) -> tuple[bool, str]:
     dotted = _dotted_name(node)
     if dotted in ("sys.argv", "os.environ", "input"):
         return True, dotted
-    if dotted.startswith("request.") and dotted.split(".", 1)[1] in WEB_REQUEST_ATTRS:
-        return True, dotted
+    if dotted.startswith(("request.", "req.", "flask.request.")):
+        attr = dotted.rsplit(".", 1)[-1]
+        if attr in WEB_REQUEST_ATTRS:
+            return True, dotted
     if dotted.endswith(".output_text"):
         return True, dotted
 
@@ -229,12 +231,14 @@ def _is_source_expr(node: ast.AST) -> tuple[bool, str]:
 
     if isinstance(node, ast.Call):
         fn_name = _dotted_name(node.func)
-        if fn_name in ("input", "os.getenv", "os.environ.get"):
+        if fn_name in ("input", "os.getenv", "os.environ.get", "click.prompt", "prompt"):
             return True, f"{fn_name}()"
-        if fn_name.startswith("request.") and fn_name.split(".")[1] in WEB_REQUEST_ATTRS:
+        if fn_name.endswith(".parse_args"):
+            return True, f"{fn_name}()"
+        if fn_name.startswith(("request.", "req.", "flask.request.")) and fn_name.rsplit(".", 1)[-1] in WEB_REQUEST_ATTRS:
             return True, f"{fn_name}()"
         if fn_name.endswith(".get") and (
-            fn_name.startswith("request.") or fn_name.startswith("os.environ")
+            fn_name.startswith(("request.", "req.", "flask.request.", "os.environ"))
         ):
             return True, f"{fn_name}()"
         if isinstance(node.func, ast.Attribute) and node.func.attr in LLM_CALL_ATTRS:
@@ -1081,18 +1085,22 @@ _JS_IMPORT_SYM_RE = re.compile(
     r"""import\s*\{([^}]+)\}\s*from\s*["']([^"']+)["']"""
     r"""|(?:const|let|var)\s*\{([^}]+)\}\s*=\s*require\(\s*["']([^"']+)["']\s*\)"""
 )
-_JS_SOURCE_RE = re.compile(r"\b(?:req\.(?:query|body|params|headers)|request\.(?:json|text)|process\.env)\b")
+_JS_SOURCE_RE = re.compile(r"\b(?:req\.(?:query|body|params|headers|cookies|vhost|url|originalUrl)|request\.(?:json|text)|process\.env)\b")
 _JS_SINK_RES: tuple[tuple[str, str, str, re.Pattern[str], str], ...] = (
     ("TAINT-JS-CMD-001", "high", "CWE-78", re.compile(r"\b(?:exec|execSync|spawn|spawnSync)\s*\(\s*([^,\n)]+)"), "Command injection via tainted argument"),
     ("TAINT-JS-EVAL-001", "high", "CWE-94", re.compile(r"\b(?:eval|Function)\s*\(\s*([^,\n)]+)"), "Code execution via tainted input"),
     ("TAINT-JS-SQL-001", "high", "CWE-89", re.compile(r"\.query\s*\(\s*([^,\n)]+)"), "Potential SQL injection via tainted query"),
     ("TAINT-JS-XSS-001", "medium", "CWE-79", re.compile(r"\binnerHTML\s*=\s*([^;\n]+)"), "Potential DOM XSS via tainted innerHTML"),
+    ("TAINT-JS-REDIR-001", "medium", "CWE-601", re.compile(r"\bres\.redirect\s*\(\s*([^,\n)]+)"), "Open redirect via tainted res.redirect destination"),
+    ("TAINT-JS-PATH-001", "high", "CWE-22", re.compile(r"\b(?:fs\.readFile(?:Sync)?|res\.sendFile)\s*\(\s*([^,\n)]+)"), "Path traversal via tainted file path"),
 )
 _GO_FN_DEF_RE = re.compile(r"^func\s+(?:\([^)]+\)\s+)?([A-Za-z_]\w*)\s*\(([^)]*)\)", re.MULTILINE)
-_GO_SOURCE_RE = re.compile(r"\b(?:r\.URL\.Query\(\)|r\.FormValue\(|r\.Header\.Get\(|os\.Args|os\.Getenv\()")
+_GO_SOURCE_RE = re.compile(r"\b(?:r\.URL\.Query\(\)|r\.FormValue\(|r\.Header\.Get\(|r\.PathValue\(|chi\.URLParam\(|r\.URL\.Path\b|os\.Args|os\.Getenv\()")
 _GO_SINK_RES: tuple[tuple[str, str, str, re.Pattern[str], str], ...] = (
     ("TAINT-GO-CMD-001", "high", "CWE-78", re.compile(r"\bexec\.Command(?:Context)?\s*\(\s*([^)\n]+)"), "Command injection via tainted exec.Command"),
     ("TAINT-GO-SQL-001", "high", "CWE-89", re.compile(r"\.(?:Query|Exec)(?:Context)?\s*\(\s*([^)\n]+)"), "Potential SQL injection via tainted query"),
+    ("TAINT-GO-REDIR-001", "medium", "CWE-601", re.compile(r"\bhttp\.Redirect\s*\([^,\n]+,[^,\n]+,\s*([^,\n)]+)"), "Open redirect via tainted http.Redirect URL"),
+    ("TAINT-GO-PATH-001", "high", "CWE-22", re.compile(r"\bos\.Open(?:File)?\s*\(\s*([^,\n)]+)"), "Path traversal via tainted os.Open path"),
 )
 _CALL_ARG_RE = re.compile(r"\b([A-Za-z_$][\w$]*)\s*\(([^)\n]*)\)")
 
@@ -1236,6 +1244,44 @@ def _scan_js_go_cross_file(
                         }
                     )
 
+    # 1b. Same-file JS/TS source -> var/direct -> sink tracking
+    js_assign_re = re.compile(r"(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(.+)")
+    for rel, text in sorted(files_js.items()):
+        tainted_vars: dict[str, int] = {}
+        for line_idx, line in enumerate(text.splitlines(), start=1):
+            stripped = line.strip()
+            if stripped.startswith("//"):
+                continue
+            am = js_assign_re.search(stripped)
+            if am and _JS_SOURCE_RE.search(am.group(2)):
+                tainted_vars[am.group(1)] = line_idx
+            for rule_id, sev, cwe, s_re, title in _JS_SINK_RES:
+                for sm in s_re.finditer(stripped):
+                    arg_expr = sm.group(1)
+                    src_line = line_idx if _JS_SOURCE_RE.search(arg_expr) else None
+                    if src_line is None:
+                        for vname, vline in tainted_vars.items():
+                            if re.search(rf"\b{re.escape(vname)}\b", arg_expr):
+                                src_line = vline
+                                break
+                    if src_line is not None:
+                        findings.append(
+                            {
+                                "rule_id": rule_id,
+                                "severity": sev,
+                                "cwe": cwe,
+                                "title": f"{title} ({rel}:{line_idx})",
+                                "file": rel,
+                                "line": src_line,
+                                "sink_file": rel,
+                                "sink_line": line_idx,
+                                "scope": "<module>",
+                                "source": f"js_ts:{rel}:{src_line}",
+                                "call_chain": [f"{rel}:{src_line}", f"{rel}:{line_idx}"],
+                                "language": "js_ts",
+                            }
+                        )
+
     # 2. Index Go package-local functions that forward a parameter into a sink
     go_sink_fns: dict[str, list[tuple[str, int, str, str, str, int, str]]] = {}
     for rel, text in sorted(files_go.items()):
@@ -1280,6 +1326,44 @@ def _scan_js_go_cross_file(
                             "language": "go",
                         }
                     )
+
+    # 2b. Same-file Go source -> var/direct -> sink tracking
+    go_assign_re = re.compile(r"\b([A-Za-z_]\w*)\s*:?=\s*(.+)")
+    for rel, text in sorted(files_go.items()):
+        tainted_vars = {}
+        for line_idx, line in enumerate(text.splitlines(), start=1):
+            stripped = line.strip()
+            if stripped.startswith("//"):
+                continue
+            am = go_assign_re.search(stripped)
+            if am and _GO_SOURCE_RE.search(am.group(2)):
+                tainted_vars[am.group(1)] = line_idx
+            for rule_id, sev, cwe, s_re, title in _GO_SINK_RES:
+                for sm in s_re.finditer(stripped):
+                    arg_expr = sm.group(1)
+                    src_line = line_idx if _GO_SOURCE_RE.search(arg_expr) else None
+                    if src_line is None:
+                        for vname, vline in tainted_vars.items():
+                            if re.search(rf"\b{re.escape(vname)}\b", arg_expr):
+                                src_line = vline
+                                break
+                    if src_line is not None:
+                        findings.append(
+                            {
+                                "rule_id": rule_id,
+                                "severity": sev,
+                                "cwe": cwe,
+                                "title": f"{title} ({rel}:{line_idx})",
+                                "file": rel,
+                                "line": src_line,
+                                "sink_file": rel,
+                                "sink_line": line_idx,
+                                "scope": "<module>",
+                                "source": f"go:{rel}:{src_line}",
+                                "call_chain": [f"{rel}:{src_line}", f"{rel}:{line_idx}"],
+                                "language": "go",
+                            }
+                        )
 
     return findings, edges[:200], {"js_ts": len(files_js), "go": len(files_go)}
 

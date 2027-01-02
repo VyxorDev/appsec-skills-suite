@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime
 import fnmatch
 import hashlib
@@ -574,6 +575,88 @@ def _line_matches_diff(
     return any(ln in file_lines for ln in range(line_start, line_end + 1))
 
 
+_JS_STATIC_ARG_RE = re.compile(r"""^(?:__dirname|__filename|['"][^'"${}\n]*['"])$""")
+_JS_REL_REDIR_RE = re.compile(r"""^\s*['"]/(?!/)[^'"${}\n]*['"]\s*$""")
+
+
+def _is_py_static_path_expr(node: ast.AST) -> bool:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return True
+    if isinstance(node, ast.Name) and node.id in ("__file__",):
+        return True
+    if isinstance(node, ast.Call):
+        fn = node.func
+        if isinstance(fn, ast.Attribute) and fn.attr == "dirname":
+            return len(node.args) == 1 and _is_py_static_path_expr(node.args[0])
+        if isinstance(fn, ast.Name) and fn.id == "Path":
+            return all(_is_py_static_path_expr(a) for a in node.args)
+    if isinstance(node, ast.Attribute) and node.attr == "parent":
+        return _is_py_static_path_expr(node.value)
+    return False
+
+
+def _context_suppresses_hit(
+    rule_id: str,
+    rel: str,
+    line_no: int,
+    raw_lines: list[str],
+    raw_text: str,
+    ast_cache: dict[str, tuple[ast.Module | None, set[int]]],
+) -> bool:
+    """AST/context check suppressing provably static/docstring hits for noisy web rules."""
+    if rule_id not in ("WEB-SSRF-001", "WEB-PATH-001", "WEB-REDIR-001"):
+        return False
+    low = rel.lower()
+    if low.endswith(".py"):
+        if rel not in ast_cache:
+            try:
+                tree = ast.parse(raw_text, filename=rel)
+                doc_lines: set[int] = set()
+                for n in ast.walk(tree):
+                    if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str):
+                        start = getattr(n, "lineno", 0)
+                        end = getattr(n, "end_lineno", start) or start
+                        doc_lines.update(range(start, end + 1))
+                ast_cache[rel] = (tree, doc_lines)
+            except SyntaxError:
+                ast_cache[rel] = (None, set())
+        tree, doc_lines = ast_cache[rel]
+        if tree is None:
+            return False
+        if rule_id == "WEB-SSRF-001" and line_no in doc_lines:
+            return True
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or getattr(node, "lineno", 0) != line_no:
+                continue
+            if rule_id == "WEB-PATH-001" and node.args and all(_is_py_static_path_expr(a) for a in node.args):
+                return True
+            if rule_id == "WEB-REDIR-001" and node.args:
+                arg0 = node.args[0]
+                if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str) and arg0.value.startswith("/") and not arg0.value.startswith("//"):
+                    return True
+            if rule_id == "WEB-SSRF-001" and node.args:
+                url_arg = node.args[0]
+                if isinstance(url_arg, ast.Constant) and isinstance(url_arg.value, str) and url_arg.value.upper() in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD") and len(node.args) >= 2:
+                    url_arg = node.args[1]
+                if isinstance(url_arg, ast.Constant) and isinstance(url_arg.value, str) and url_arg.value.startswith(("http://", "https://")):
+                    return True
+        return False
+
+    if low.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
+        line_text = raw_lines[line_no - 1] if 0 <= line_no - 1 < len(raw_lines) else ""
+        if rule_id == "WEB-PATH-001":
+            m = re.search(r"\bpath\.join\s*\(([^()]+)\)", line_text)
+            if m:
+                parts = [p.strip() for p in m.group(1).split(",") if p.strip()]
+                if parts and all(_JS_STATIC_ARG_RE.match(p) for p in parts):
+                    return True
+        elif rule_id == "WEB-REDIR-001":
+            m = re.search(r"\bres\.redirect\s*\(([^()]+)\)", line_text)
+            if m and _JS_REL_REDIR_RE.match(m.group(1)):
+                return True
+    return False
+
+
 def scan_repo(
     repo: Path,
     repo_name: str,
@@ -584,11 +667,13 @@ def scan_repo(
     baseline_fps: set[str] | None = None,
     diff_lines: dict[str, set[int]] | None = None,
     suppressed_out: list[dict[str, Any]] | None = None,
+    matched_baseline_out: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     candidates: list[dict[str, Any]] = []
     suppressed = 0
     seen_card_keys: set[tuple[str, str, int]] = set()
     active_baseline = baseline_fps or set()
+    ast_cache: dict[str, tuple[ast.Module | None, set[int]]] = {}
 
     def _record_suppression(rule_id: str, rel: str, line_no: int, stype: str, reason: str) -> None:
         nonlocal suppressed
@@ -667,6 +752,8 @@ def scan_repo(
                 line_text = raw_lines[line_no - 1] if 0 <= line_no - 1 < len(raw_lines) else ""
                 fp_v1 = compute_fp_v1(rule["id"], rel, line_text)
                 if fp_v1 in active_baseline:
+                    if matched_baseline_out is not None:
+                        matched_baseline_out.add(fp_v1)
                     _record_suppression(rule["id"], rel, line_no, "baseline", "matched baseline fp_v1")
                     continue
                 fp = f"{rel}:{rule['id']}"
@@ -727,6 +814,8 @@ def scan_repo(
                     line_text = raw_lines[line_start - 1] if 0 <= line_start - 1 < len(raw_lines) else ""
                     fp_v1 = compute_fp_v1(rule["id"], rel, line_text)
                     if fp_v1 in active_baseline:
+                        if matched_baseline_out is not None:
+                            matched_baseline_out.add(fp_v1)
                         _record_suppression(rule["id"], rel, line_start, "baseline", "matched baseline fp_v1")
                         continue
                     symbol = _find_symbol(raw_lines, line_start - 1) if not is_config else None
@@ -775,6 +864,9 @@ def scan_repo(
                     if guard_re.search(window_text) is not None:
                         continue
 
+                if _context_suppresses_hit(rule["id"], rel, line_no, raw_lines, raw_text, ast_cache):
+                    continue
+
                 dedup_key = (rule["id"], rel, line_no)
                 if dedup_key in seen_card_keys:
                     continue
@@ -788,6 +880,8 @@ def scan_repo(
                 line_text = raw_lines[idx] if 0 <= idx < len(raw_lines) else ""
                 fp_v1 = compute_fp_v1(rule["id"], rel, line_text)
                 if fp_v1 in active_baseline:
+                    if matched_baseline_out is not None:
+                        matched_baseline_out.add(fp_v1)
                     _record_suppression(rule["id"], rel, line_no, "baseline", "matched baseline fp_v1")
                     continue
 
@@ -884,6 +978,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--baseline-owner", default="", help="Optional owner recorded on entries when using --write-baseline.")
     parser.add_argument("--baseline-reason", default="", help="Optional suppression reason recorded when using --write-baseline.")
     parser.add_argument("--baseline-expires", default="", help="Optional ISO expiry date (YYYY-MM-DD) when using --write-baseline.")
+    parser.add_argument("--prune-baseline", action="store_true", help="Remove expired or stale (unmatched) entries from --baseline and write back.")
     parser.add_argument("--diff", dest="diff_ref", help="Optional git ref (e.g. origin/main, HEAD~1) to scan only changed lines.")
     parser.add_argument("--pr-guard", dest="pr_guard_ref", help="Optional git ref to check AI steering-file edits, reason-less suppressions, and test tampering.")
     parser.add_argument("--staged", action="store_true", help="Inspect staged git diff (--cached) for pre-commit scanning and PR guard.")
@@ -934,6 +1029,7 @@ def main(argv: list[str] | None = None) -> int:
         rules = _load_rule_packs(args.packs, args.plan)
         if policy["custom_rules"]:
             rules.extend(policy["custom_rules"])
+        matched_baseline_fps: set[str] = set()
         candidates, suppressed = scan_repo(
             repo,
             repo_name,
@@ -944,7 +1040,23 @@ def main(argv: list[str] | None = None) -> int:
             baseline_fps=baseline_fps,
             diff_lines=diff_lines,
             suppressed_out=suppressed_list,
+            matched_baseline_out=matched_baseline_fps,
         )
+        if args.prune_baseline and args.baseline:
+            bp = Path(args.baseline).resolve()
+            bdata = json.loads(bp.read_text(encoding="utf-8"))
+            orig_entries = bdata.get("entries", [])
+            expired_fps = {e.get("fingerprint") for e in expired_baseline if isinstance(e, dict)}
+            kept_entries = [
+                e for e in orig_entries
+                if isinstance(e, dict)
+                and e.get("fingerprint") in matched_baseline_fps
+                and e.get("fingerprint") not in expired_fps
+            ]
+            removed_count = len(orig_entries) - len(kept_entries)
+            bdata["entries"] = kept_entries
+            bp.write_text(json.dumps(bdata, indent=2) + "\n", encoding="utf-8", newline="\n")
+            print(f"BASELINE_PRUNED: removed={removed_count} kept={len(kept_entries)} path={bp}")
         if policy["severity_overrides"]:
             for c in candidates:
                 if c["rule_id"] in policy["severity_overrides"]:
