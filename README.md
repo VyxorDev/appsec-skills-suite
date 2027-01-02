@@ -2,18 +2,23 @@
 
 Offline, zero-dependency Python 3.11+ toolkit for static AppSec checks, Python AST taint analysis, AI/MCP supply-chain audits, CycloneDX 1.7 BOMs, and a read-only stdio MCP server.
 
+[![PyPI](https://img.shields.io/pypi/v/appsec-skills-suite)](https://pypi.org/project/appsec-skills-suite/)
 [![CI](https://github.com/VyxorDev/appsec-skills-suite/actions/workflows/ci.yml/badge.svg)](https://github.com/VyxorDev/appsec-skills-suite/actions/workflows/ci.yml)
 [![Dogfood AppSec Action](https://github.com/VyxorDev/appsec-skills-suite/actions/workflows/dogfood-action.yml/badge.svg)](https://github.com/VyxorDev/appsec-skills-suite/actions/workflows/dogfood-action.yml)
-[![Release](https://img.shields.io/github/v/release/VyxorDev/appsec-skills-suite)](https://github.com/VyxorDev/appsec-skills-suite/releases/latest)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB)](https://www.python.org/downloads/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-2ea44f)](pyproject.toml)
 [![License](https://img.shields.io/github/license/VyxorDev/appsec-skills-suite)](LICENSE)
 
-## Why this exists
+## Quick Start
 
-Most AppSec scanners pull in heavy runtimes, Docker images, or hosted API keys, and still miss AI coding-agent risks like MCP tool poisoning, `.claude`/`.cursor` repo-open hooks, and slopsquatted dependencies. This repo keeps the rule scanners, AST taint pass, BOM generators, and MCP server in pure Python 3.11+ stdlib so everything runs offline in CI, `pre-commit`, or any local coding client.
+Install from [PyPI](https://pypi.org/project/appsec-skills-suite/) (zero runtime dependencies):
 
-## Quickstart
+```bash
+pip install appsec-skills-suite
+appsec doctor
+appsec scan --repo .
+appsec map-posture --repo . --framework owasp-agentic-2026
+```
 
 Zero-install from a checkout:
 
@@ -21,16 +26,6 @@ Zero-install from a checkout:
 python appsec.py doctor
 python appsec.py posture --repo .
 python appsec.py taint --repo . --fail-on high
-```
-
-Or install the `appsec` and `appsec-mcp` console scripts (`dependencies = []`):
-
-```bash
-pip install .
-appsec doctor
-appsec scan --repo . --out .tmp/scan.json --fail-on high
-appsec taint --repo . --fail-on high
-appsec posture --repo .
 ```
 
 Actual output from this repo:
@@ -42,6 +37,10 @@ DOCTOR: status=ok version=2.8.0 python=3.12.10 mode=repo-checkout packs=8 rules=
 $ python appsec.py posture --repo .
 POSTURE: score=100/100 checks_passed=6/6
 ```
+
+## Why this exists
+
+Most AppSec scanners pull in heavy runtimes, Docker images, or hosted API keys, and still miss AI coding-agent risks like MCP tool poisoning, `.claude`/`.cursor` repo-open hooks, and slopsquatted dependencies. This repo keeps **28 shared modules**, **8 rule packs (51 rules)**, **21 read-only MCP tools**, **36/36 passing eval suites**, and the BOM/VEX generators in pure Python 3.11+ stdlib so everything runs offline in CI, `pre-commit`, or any local coding client.
 
 ## How it fits together
 
@@ -89,25 +88,28 @@ flowchart LR
 
 | Area | Modules | Verified numbers |
 | --- | --- | --- |
-| SAST & AST taint | `scan_rules.py`, `ast_taint.py`, `comment_stripper.py` | 38 rules in 7 packs; 100.0% Recall/Precision on paired fixtures |
-| AI & MCP supply-chain | `audit_agent_configs.py`, `mcp_audit.py`, `check_deps.py` | 18 read-only MCP tools; OWASP MCP03 pinning & slopsquat checks |
+| SAST & AST taint | `scan_rules.py`, `ast_taint.py`, `comment_stripper.py` | 51 rules in 8 packs; inter-procedural v2 taint; 36/36 eval suites |
+| AI & MCP supply-chain | `audit_agent_configs.py`, `mcp_audit.py`, `audit_nhi.py`, `check_deps.py`, `dep_reachability.py` | 21 read-only MCP tools; poisoning, shadowing, rug-pull v2, NHI (`ASI03`), Auto-VEX |
 | Secrets & CI/CD | `scan_secrets.py`, `audit_workflows.py` | Redacted signature + entropy scan; GHA SHA-pin & pwn-request checks |
 | API & IaC | `audit_api_contracts.py`, `audit_iac.py` | OpenAPI 3.x, GraphQL SDL, Dockerfile, Compose, K8s, Terraform |
-| BOM & provenance | `generate_aibom.py`, `generate_cbom.py`, `generate_provenance.py` | CycloneDX 1.7 AI/ML-BOM, CBOM/PQC, SLSA v1.0, VEX |
+| BOM & compliance | `generate_aibom.py`, `generate_cbom.py`, `generate_provenance.py`, `map_frameworks.py` | CycloneDX 1.7 AI/ML-BOM, CBOM/PQC, SLSA v1.0, VEX, OWASP `ASI01`–`ASI10` & NIST SP 800-218A |
 | Governance & autofix | `audit_repo_posture.py`, `audit_licenses.py`, `autofix.py`, `policy_loader.py` | 0–100 repo posture score; dry-run-by-default patch proposals |
 
 <details>
-<summary>Full CLI reference (25 subcommands)</summary>
+<summary>Full CLI reference (28 subcommands)</summary>
 
 | Subcommand | Module (`shared/`) | Category | Purpose |
 | --- | --- | --- | --- |
 | `scan` | `scan_rules.py` | SAST & PR Guard | Multi-stack rule scanner with baseline, diff, PR-guard, and policy support |
-| `taint` | `ast_taint.py` | Deep SAST | Python AST intra-procedural source-to-sink taint analyzer |
+| `taint` | `ast_taint.py` | Deep SAST | Python AST inter-procedural source-to-sink taint analyzer (v2) |
 | `secrets` | `scan_secrets.py` | Secrets | Signature + Shannon entropy secrets scanner with strict redaction |
-| `ide-audit` | `audit_agent_configs.py` | AI Supply Chain | Zero-click IDE and coding-agent config backdoor scanner |
-| `mcp-audit` | `mcp_audit.py` | AI Supply Chain | OWASP MCP03 tool poisoning and SHA-256 pinning auditor |
-| `mcp-serve` | `mcp_server.py` | MCP Server | Strict stdio JSON-RPC 2.0 MCP server (zero extra stdout output) |
+| `ide-audit` | `audit_agent_configs.py` | AI Supply Chain | Zero-click IDE, hidden Unicode, and skill-poisoning scanner |
+| `mcp-audit` | `mcp_audit.py` | AI Supply Chain | OWASP MCP03 tool poisoning, shadowing, and v2 rug-pull pinning auditor |
+| `mcp-serve` | `mcp_server.py` | MCP Server | Strict stdio JSON-RPC 2.0 MCP server (21 read-only tools) |
 | `deps` | `check_deps.py` | Supply Chain | Slopsquatting, typosquatting, `binding.gyp`, and lifecycle-hook checker |
+| `reachability` | `dep_reachability.py` | Supply Chain | Static dependency reachability analyzer with CycloneDX 1.7 Auto-VEX |
+| `nhi-audit` | `audit_nhi.py` | Identity / NHI | Non-Human Identity inventory, blast-radius, and over-privilege auditor (`ASI03`) |
+| `map-posture` | `map_frameworks.py` | Compliance | OWASP Agentic Top 10 (2026 `ASI01`–`ASI10`) + NIST SP 800-218A posture mapper |
 | `workflows` | `audit_workflows.py` | CI/CD | Deep GitHub Actions supply-chain and pwn-request auditor |
 | `api-audit` | `audit_api_contracts.py` | API Security | OpenAPI 3.x and GraphQL SDL contract linter |
 | `iac-audit` | `audit_iac.py` | Infrastructure | Dockerfile, Compose, Kubernetes, and Terraform auditor |
