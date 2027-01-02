@@ -4,21 +4,11 @@
     "title": "Direct HTML sink (dangerouslySetInnerHTML / innerHTML / outerHTML)",
     "category": "xss",
     "default_severity": "medium",
-    "file_globs": [
-      "*.js",
-      "*.jsx",
-      "*.ts",
-      "*.tsx",
-      "*.mjs"
-    ],
+    "file_globs": ["*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs"],
     "pattern": "(?:dangerouslySetInnerHTML|\\.(?:innerHTML|outerHTML)\\s*=|document\\.write\\s*\\()",
     "exclude_guard": "(?:DOMPurify|sanitizeHtml|sanitize\\s*\\()",
-    "capability_provides": [
-      "xss_reflected"
-    ],
-    "capability_requires": [
-      "anonymous_access"
-    ],
+    "capability_provides": ["xss_reflected"],
+    "capability_requires": ["anonymous_access"],
     "triage_questions": [
       "Does untrusted or API-sourced data flow into the HTML sink?",
       "Is the HTML sanitized with a maintained sanitizer (e.g. DOMPurify) first?"
@@ -31,22 +21,11 @@
     "title": "Dynamic code execution via eval or new Function",
     "category": "code-injection",
     "default_severity": "high",
-    "file_globs": [
-      "*.js",
-      "*.jsx",
-      "*.ts",
-      "*.tsx",
-      "*.mjs",
-      "*.cjs"
-    ],
+    "file_globs": ["*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs", "*.cjs"],
     "pattern": "(?:\\beval\\s*\\(|\\bnew\\s+Function\\s*\\()",
     "exclude_guard": null,
-    "capability_provides": [
-      "rce"
-    ],
-    "capability_requires": [
-      "authenticated_user"
-    ],
+    "capability_provides": ["rce"],
+    "capability_requires": ["authenticated_user"],
     "triage_questions": [
       "Can external input reach the evaluated string?",
       "Can this be replaced with JSON.parse or an explicit dispatch map?"
@@ -59,20 +38,11 @@
     "title": "child_process shell execution sink",
     "category": "command-injection",
     "default_severity": "high",
-    "file_globs": [
-      "*.js",
-      "*.ts",
-      "*.mjs",
-      "*.cjs"
-    ],
+    "file_globs": ["*.js", "*.ts", "*.mjs", "*.cjs"],
     "pattern": "(?:\\bchild_process\\b|\\b(?:execSync|execFile|execFileSync|spawn|spawnSync)\\s*\\(|\\bcp\\s*\\.\\s*exec\\s*\\()",
     "exclude_guard": "(?:execFile|spawnSync)\\s*\\([^,]+,\\s*\\[",
-    "capability_provides": [
-      "rce"
-    ],
-    "capability_requires": [
-      "authenticated_user"
-    ],
+    "capability_provides": ["rce"],
+    "capability_requires": ["authenticated_user"],
     "triage_questions": [
       "Is the command string constructed dynamically with external input?",
       "Can exec/execSync be replaced with execFile or spawn with an argv array?"
@@ -85,21 +55,11 @@
     "title": "postMessage wildcard targetOrigin or unchecked message listener",
     "category": "postmessage-misconfig",
     "default_severity": "medium",
-    "file_globs": [
-      "*.js",
-      "*.jsx",
-      "*.ts",
-      "*.tsx",
-      "*.mjs"
-    ],
+    "file_globs": ["*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs"],
     "pattern": "(?:postMessage\\s*\\([^,]+,\\s*[\"']\\*[\"']|addEventListener\\s*\\(\\s*[\"']message[\"'])",
     "exclude_guard": "(?:event\\.origin\\s*===|e\\.origin\\s*===|ALLOWED_ORIGINS)",
-    "capability_provides": [
-      "leak_session_token"
-    ],
-    "capability_requires": [
-      "anonymous_access"
-    ],
+    "capability_provides": ["leak_session_token"],
+    "capability_requires": ["anonymous_access"],
     "triage_questions": [
       "Does postMessage send sensitive tokens or state with targetOrigin '*'?",
       "Does the message event listener validate event.origin against an exact allowlist?"
@@ -112,20 +72,11 @@
     "title": "TLS certificate verification disabled (rejectUnauthorized: false)",
     "category": "tls-verification-disabled",
     "default_severity": "medium",
-    "file_globs": [
-      "*.js",
-      "*.ts",
-      "*.mjs",
-      "*.cjs"
-    ],
+    "file_globs": ["*.js", "*.ts", "*.mjs", "*.cjs"],
     "pattern": "rejectUnauthorized\\s*:\\s*false",
     "exclude_guard": null,
-    "capability_provides": [
-      "auth_bypass"
-    ],
-    "capability_requires": [
-      "anonymous_access"
-    ],
+    "capability_provides": ["auth_bypass"],
+    "capability_requires": ["anonymous_access"],
     "triage_questions": [
       "Is TLS verification disabled on a production HTTP/HTTPS client?",
       "Can a custom CA bundle be configured instead of disabling verification?"
@@ -164,5 +115,133 @@
     ],
     "remediation_hint": "Use tagged-template $queryRaw`...` / $executeRaw`...` with parameterized placeholders.",
     "cwe": "CWE-89"
+  },
+  {
+    "id": "JS-DOM-CLOBBER-001",
+    "title": "Potential DOM clobbering via unguarded window/global fallback lookup",
+    "category": "dom-clobbering",
+    "default_severity": "medium",
+    "file_globs": ["*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs"],
+    "pattern": "\\b(?:const|let|var)\\s+[A-Za-z_$][\\w$]*\\s*=\\s*window\\.[A-Za-z_$][\\w$]*\\s*\\|\\|",
+    "exclude_guard": "(?:instanceof\\s+HTMLElement|typeof\\s+window\\.|Object\\.prototype\\.hasOwnProperty)",
+    "capability_provides": ["xss_reflected"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Could injected HTML with id/name attributes overwrite the window property before script execution?"
+    ],
+    "remediation_hint": "Avoid mutable window global fallbacks; verify value types (e.g. typeof x === 'string') or use local module config.",
+    "cwe": "CWE-79"
+  },
+  {
+    "id": "JS-OPEN-REDIR-001",
+    "title": "Client-side open redirect via dynamic location assignment",
+    "category": "open-redirect",
+    "default_severity": "medium",
+    "file_globs": ["*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs"],
+    "pattern": "(?:window\\.)?location(?:\\.href)?\\s*=\\s*(?![\"']/(?!/)[^\"']*[\"'])(?![\"']https://)(?:req\\.|params\\.|query\\.|url\\.|next\\b|redirect\\b|searchParams\\.get)",
+    "exclude_guard": "(?:ALLOWED_REDIRECTS|url\\.origin\\s*===|startsWith\\([\"']/[\"']\\))",
+    "capability_provides": ["open_redirect"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is the redirect destination validated against an exact origin or relative-path allowlist?"
+    ],
+    "remediation_hint": "Allow only same-origin relative paths or origins present in an explicit allowlist.",
+    "cwe": "CWE-601"
+  },
+  {
+    "id": "JS-STORAGE-TOKEN-001",
+    "title": "Sensitive authentication token stored in localStorage or sessionStorage",
+    "category": "insecure-token-storage",
+    "default_severity": "medium",
+    "file_globs": ["*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs"],
+    "pattern": "(?i)\\b(?:localStorage|sessionStorage)\\.setItem\\s*\\(\\s*[\"'][^\"']*(?:token|jwt|access_?token|refresh_?token|id_?token|api_?key|secret)[^\"']*[\"']",
+    "exclude_guard": null,
+    "capability_provides": ["leak_session_token"],
+    "capability_requires": ["xss_reflected"],
+    "triage_questions": [
+      "Can an XSS payload steal this token directly from Web Storage?"
+    ],
+    "remediation_hint": "Store session tokens in HttpOnly, Secure, SameSite cookies rather than localStorage/sessionStorage.",
+    "cwe": "CWE-922"
+  },
+  {
+    "id": "JS-REDOS-REGEXP-001",
+    "title": "Dynamic RegExp constructed from potentially untrusted input (ReDoS risk)",
+    "category": "redos",
+    "default_severity": "medium",
+    "file_globs": ["*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs", "*.cjs"],
+    "pattern": "\\bnew\\s+RegExp\\s*\\(\\s*(?![\"'`])(?:req\\.|query\\.|input|pattern|userInput|search\\b)",
+    "exclude_guard": "(?:escapeRegExp|escapeRegex|re2)",
+    "capability_provides": ["dos"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can a caller supply nested quantifiers causing catastrophic backtracking in the RegExp engine?"
+    ],
+    "remediation_hint": "Use literal string matching (.includes()), escape untrusted input, or use a linear-time regex engine (RE2).",
+    "cwe": "CWE-1333"
+  },
+  {
+    "id": "JS-WEAK-RAND-001",
+    "title": "Non-cryptographic Math.random() used for security token or secret",
+    "category": "weak-randomness",
+    "default_severity": "medium",
+    "file_globs": ["*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs", "*.cjs"],
+    "pattern": "(?i)\\b(?:token|nonce|secret|session|csrf|otp|key|salt|password)[A-Za-z0-9_]*\\s*[:=][^;\\n]{0,80}Math\\.random\\s*\\(",
+    "exclude_guard": "(?:crypto\\.randomBytes|crypto\\.getRandomValues|randomUUID)",
+    "capability_provides": ["auth_bypass"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is this random value used for authentication, CSRF protection, password resets, or session identifiers?"
+    ],
+    "remediation_hint": "Use crypto.randomBytes(), crypto.randomUUID(), or Web Crypto crypto.getRandomValues().",
+    "cwe": "CWE-338"
+  },
+  {
+    "id": "JS-HTML-TEMPLATE-001",
+    "title": "Raw HTML template sink (insertAdjacentHTML / v-html / dynamic HTML response)",
+    "category": "xss",
+    "default_severity": "medium",
+    "file_globs": ["*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs", "*.vue"],
+    "pattern": "(?:\\.insertAdjacentHTML\\s*\\(|\\bv-html\\s*=|\\[innerHTML\\]\\s*=|\\bres\\.send\\s*\\(\\s*`<[a-zA-Z][^`]{0,120}\\$\\{)",
+    "exclude_guard": "(?:DOMPurify|sanitizeHtml|escapeHtml)",
+    "capability_provides": ["xss_reflected"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is dynamic content escaped or sanitized before injection into raw HTML markup?"
+    ],
+    "remediation_hint": "Escape untrusted values or sanitize HTML with DOMPurify before inserting into the DOM or HTTP response.",
+    "cwe": "CWE-79"
+  },
+  {
+    "id": "JS-COOKIE-FLAGS-001",
+    "title": "Insecure cookie configuration (httpOnly: false or secure: false)",
+    "category": "insecure-cookie",
+    "default_severity": "medium",
+    "file_globs": ["*.js", "*.ts", "*.mjs", "*.cjs"],
+    "pattern": "(?:\\bhttpOnly\\s*:\\s*false|\\bsecure\\s*:\\s*false)",
+    "exclude_guard": "(?:isDev|NODE_ENV\\s*===\\s*[\"']development[\"'])",
+    "capability_provides": ["leak_session_token"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is this cookie set in production without HttpOnly or Secure protection?"
+    ],
+    "remediation_hint": "Set httpOnly: true, secure: true, and sameSite: 'lax' (or 'strict') on session cookies.",
+    "cwe": "CWE-614"
+  },
+  {
+    "id": "JS-CORS-CREDS-001",
+    "title": "Wildcard CORS origin combined with credentials: true",
+    "category": "cors-misconfig",
+    "default_severity": "high",
+    "file_globs": ["*.js", "*.ts", "*.mjs", "*.cjs"],
+    "pattern": "\\borigin\\s*:\\s*[\"']\\*[\"'][^}\\n]{0,80}\\bcredentials\\s*:\\s*true|\\bcredentials\\s*:\\s*true[^}\\n]{0,80}\\borigin\\s*:\\s*[\"']\\*[\"']",
+    "exclude_guard": "(?:ALLOWED_ORIGINS|origin\\s*:\\s*\\[)",
+    "capability_provides": ["leak_session_token"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does the CORS configuration expose authenticated endpoints across arbitrary origins?"
+    ],
+    "remediation_hint": "Specify an explicit origin allowlist when credentials: true is enabled.",
+    "cwe": "CWE-942"
   }
 ]

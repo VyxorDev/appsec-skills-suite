@@ -1,0 +1,9 @@
+name: ci
+on: push
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Local composite action
+        uses: ./local-action
+      - run: echo 'uses: actions/checkout@v4 is banned in docs'

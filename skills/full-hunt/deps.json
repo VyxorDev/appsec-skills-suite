@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0",
+  "skill": "full-hunt",
+  "shared_files": [
+    "ast_taint.py",
+    "audit_agent_configs.py",
+    "audit_iac.py",
+    "audit_nhi.py",
+    "audit_workflows.py",
+    "check_gates.py",
+    "comment_stripper.py",
+    "export_sarif.py",
+    "finding-schema.json",
+    "generate_aibom.py",
+    "map_frameworks.py",
+    "mcp_audit.py",
+    "policy_loader.py",
+    "scan_rules.py",
+    "scan_secrets.py",
+    "target_profiler.py",
+    "triage_queue.py",
+    "validate_finding.py"
+  ],
+  "shared_dirs": [
+    "rule_packs",
+    "scanner",
+    "taint"
+  ]
+}

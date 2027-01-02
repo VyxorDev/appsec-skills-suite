@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.0",
+  "skill": "audit-worktree",
+  "shared_files": [
+    "target_profiler.py",
+    "check_gates.py"
+  ]
+}

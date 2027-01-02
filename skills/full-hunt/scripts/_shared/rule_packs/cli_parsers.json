@@ -4,17 +4,11 @@
     "title": "Raw UTF-8 file decoding without BOM or error handling",
     "category": "parser-edge-case",
     "default_severity": "low",
-    "file_globs": [
-      "*.py"
-    ],
+    "file_globs": ["*.py"],
     "pattern": "(?:read_text|open)\\s*\\([^)]*encoding\\s*=\\s*[\"']utf-8[\"'](?!-sig)",
     "exclude_guard": "(?:utf-8-sig|UnicodeDecodeError|errors\\s*=)",
-    "capability_provides": [
-      "leak_config_meta"
-    ],
-    "capability_requires": [
-      "anonymous_access"
-    ],
+    "capability_provides": ["leak_config_meta"],
+    "capability_requires": ["anonymous_access"],
     "triage_questions": [
       "Does this file reader ingest user-provided text or config files?",
       "Could a UTF-8 BOM prefix or invalid byte sequence crash or silently corrupt parsing?"
@@ -27,21 +21,11 @@
     "title": "Naive POSIX-only path splitting without separator normalization",
     "category": "parser-edge-case",
     "default_severity": "low",
-    "file_globs": [
-      "*.py",
-      "*.js",
-      "*.ts",
-      "*.go",
-      "*.rs"
-    ],
+    "file_globs": ["*.py", "*.js", "*.ts", "*.go", "*.rs"],
     "pattern": "(?<!\\bnet)(?<!\\bcidr)(?<!\\bsubnet)(?<!\\bnetwork)(?<!\\bstring_network)\\.split\\s*\\(\\s*[\"']/[\"']\\s*\\)",
     "exclude_guard": "(?:replace\\s*\\(\\s*[\"']\\\\\\\\[\"']|PurePosixPath|filepath\\.ToSlash|os\\.path\\.normpath)",
-    "capability_provides": [
-      "path_traversal"
-    ],
-    "capability_requires": [
-      "anonymous_access"
-    ],
+    "capability_provides": ["path_traversal"],
+    "capability_requires": ["anonymous_access"],
     "triage_questions": [
       "Is the split string a filesystem path or URL path?",
       "Would Windows backslash or mixed separators bypass component checks?"
@@ -54,19 +38,11 @@
     "title": "Potentially unbounded file read into memory",
     "category": "resource-exhaustion",
     "default_severity": "low",
-    "file_globs": [
-      "*.py",
-      "*.go",
-      "*.rs"
-    ],
+    "file_globs": ["*.py", "*.go", "*.rs"],
     "pattern": "(?:\\.read_bytes\\s*\\(\\s*\\)|\\.read\\s*\\(\\s*\\)|os\\.ReadFile\\s*\\(|fs::read\\s*\\()",
     "exclude_guard": "(?:max_bytes|MAX_SIZE|st_size|stat\\s*\\(|size\\s*>|LimitReader)",
-    "capability_provides": [
-      "leak_config_meta"
-    ],
-    "capability_requires": [
-      "anonymous_access"
-    ],
+    "capability_provides": ["leak_config_meta"],
+    "capability_requires": ["anonymous_access"],
     "triage_questions": [
       "Can an untrusted caller supply an arbitrarily large file path or input?",
       "Is there a maximum byte-size check before reading the entire file into memory?"
@@ -79,17 +55,11 @@
     "title": "Dynamic eval/exec call in CLI or parser module",
     "category": "code-injection",
     "default_severity": "high",
-    "file_globs": [
-      "*.py"
-    ],
+    "file_globs": ["*.py"],
     "pattern": "\\b(?:eval|exec)\\s*\\(",
     "exclude_guard": "ast\\.literal_eval",
-    "capability_provides": [
-      "rce"
-    ],
-    "capability_requires": [
-      "authenticated_user"
-    ],
+    "capability_provides": ["rce"],
+    "capability_requires": ["authenticated_user"],
     "triage_questions": [
       "Does parsed file or CLI argument data reach eval/exec?",
       "Can ast.literal_eval or JSON parsing replace it?"
@@ -112,5 +82,165 @@
     ],
     "remediation_hint": "Use defusedxml for XML, disable DTD/entities, use yaml.safe_load with size limits, and avoid raising recursion limits.",
     "cwe": "CWE-776"
+  },
+  {
+    "id": "CLI-ZIPSLIP-001",
+    "title": "Unsafe archive extractall() without ZipSlip/TarSlip containment check",
+    "category": "path-traversal",
+    "default_severity": "high",
+    "file_globs": ["*.py"],
+    "pattern": "\\.extractall\\s*\\(",
+    "exclude_guard": "(?:filter\\s*=\\s*[\"']data[\"']|is_relative_to|commonpath)",
+    "capability_provides": ["path_traversal"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Are archive member destinations canonicalized and verified to stay inside the target directory?"
+    ],
+    "remediation_hint": "Use tarfile filter='data' or validate every member's resolved path with is_relative_to(dest).",
+    "cwe": "CWE-22"
+  },
+  {
+    "id": "CLI-SYMLINK-001",
+    "title": "Archive member extraction without symlink/hardlink rejection",
+    "category": "symlink-traversal",
+    "default_severity": "high",
+    "file_globs": ["*.py"],
+    "pattern": "\\.extract\\s*\\(\\s*(?:member|info|entry)\\b",
+    "exclude_guard": "(?:issym\\s*\\(|islnk\\s*\\(|filter\\s*=\\s*[\"']data[\"'])",
+    "capability_provides": ["path_traversal"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does extraction reject symlinks, hardlinks, and device nodes before calling extract()?"
+    ],
+    "remediation_hint": "Reject tar members where member.issym(), member.islnk(), or member.isdev() (or use filter='data').",
+    "cwe": "CWE-59"
+  },
+  {
+    "id": "CLI-YAML-001",
+    "title": "Unsafe YAML deserialization (yaml.load / yaml.unsafe_load)",
+    "category": "insecure-deserialization",
+    "default_severity": "high",
+    "file_globs": ["*.py", "*.js", "*.ts"],
+    "pattern": "(?:\\byaml\\.unsafe_load\\s*\\(|\\byaml\\.load\\s*\\((?![^\\n)]*(?:SafeLoader|CSafeLoader))|\\bjs-yaml\\.load\\s*\\()",
+    "exclude_guard": "(?:safe_load|SafeLoader|CSafeLoader|SAFE_SCHEMA)",
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can untrusted YAML input supply arbitrary object-construction tags?"
+    ],
+    "remediation_hint": "Replace yaml.load()/unsafe_load() with yaml.safe_load() or Loader=yaml.SafeLoader.",
+    "cwe": "CWE-502"
+  },
+  {
+    "id": "CLI-XXE-001",
+    "title": "Unsafe XML parser susceptible to XXE or external DTD resolution",
+    "category": "xxe",
+    "default_severity": "high",
+    "file_globs": ["*.py", "*.java"],
+    "pattern": "(?:\\blxml\\.etree\\.(?:parse|fromstring)\\s*\\(|\\bxml\\.dom\\.minidom\\.parse(?:String)?\\s*\\(|\\bxml\\.sax\\.parse(?:String)?\\s*\\(|\\bDocumentBuilderFactory\\.newInstance\\s*\\()",
+    "exclude_guard": "(?:defusedxml|resolve_entities\\s*=\\s*False|disallow-doctype-decl)",
+    "capability_provides": ["leak_config_meta"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Are DTDs and external entities explicitly disabled on this XML parser?"
+    ],
+    "remediation_hint": "Use defusedxml in Python or enable disallow-doctype-decl in Java DocumentBuilderFactory.",
+    "cwe": "CWE-611"
+  },
+  {
+    "id": "CLI-FLAGINJ-001",
+    "title": "Subprocess CLI invocation missing '--' option terminator before dynamic arg",
+    "category": "argument-injection",
+    "default_severity": "medium",
+    "file_globs": ["*.py"],
+    "pattern": "subprocess\\.(?:run|Popen|call|check_output)\\s*\\(\\s*\\[\\s*[\"'](?:git|grep|tar|rsync|ssh)[\"'][^\\]]{1,120},\\s*[A-Za-z_][A-Za-z0-9_]*\\s*\\]",
+    "exclude_guard": "[\"']--[\"']",
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Could a user-supplied filename or ref starting with '-' be parsed as a CLI option flag?"
+    ],
+    "remediation_hint": "Insert '--' before untrusted positional arguments (e.g. ['git', 'diff', '--', user_path]).",
+    "cwe": "CWE-88"
+  },
+  {
+    "id": "CLI-MKTEMP-001",
+    "title": "Insecure temporary file creation (mktemp / tmpnam / predictable /tmp path)",
+    "category": "insecure-tempfile",
+    "default_severity": "medium",
+    "file_globs": ["*.py", "*.c", "*.cpp", "*.sh"],
+    "pattern": "(?:\\btempfile\\.mktemp\\s*\\(|\\bos\\.(?:tmpnam|tempnam)\\s*\\(|\\btmpnam\\s*\\()",
+    "exclude_guard": "(?:mkstemp|NamedTemporaryFile|TemporaryDirectory)",
+    "capability_provides": ["path_traversal"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Can a local attacker pre-create a symlink at the generated temporary filename (TOCTOU race)?"
+    ],
+    "remediation_hint": "Use tempfile.NamedTemporaryFile, mkstemp, or TemporaryDirectory for atomic O_EXCL creation.",
+    "cwe": "CWE-377"
+  },
+  {
+    "id": "CLI-ARCSIZE-001",
+    "title": "Unbounded archive member decompression without size or count cap",
+    "category": "parser-dos",
+    "default_severity": "medium",
+    "file_globs": ["*.py"],
+    "pattern": "\\b(?:gzip\\.decompress|zlib\\.decompress|bz2\\.decompress|lzma\\.decompress)\\s*\\(",
+    "exclude_guard": "(?:max_length|max_bytes|MAX_UNCOMPRESSED|MAX_BYTES|file_size)",
+    "capability_provides": ["dos"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can a small crafted zip/gzip bomb exhaust memory when decompressed?"
+    ],
+    "remediation_hint": "Stream decompression in bounded chunks or enforce a strict max_length/total-bytes ceiling.",
+    "cwe": "CWE-409"
+  },
+  {
+    "id": "CLI-GLOB-001",
+    "title": "Unquoted shell variable expansion or f-string shell interpolation",
+    "category": "command-injection",
+    "default_severity": "high",
+    "file_globs": ["*.sh", "*.bash", "*.py"],
+    "pattern": "(?:\\bos\\.system\\s*\\(\\s*f[\"']|\\b(?:rm|cp|mv|chmod|cat)\\s+-?[A-Za-z]*\\s+\\$[A-Za-z_][A-Za-z0-9_]*\\b)",
+    "exclude_guard": "(?:shlex\\.quote|\"\\$[A-Za-z_])",
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can whitespace or glob characters in the variable split arguments or expand unexpectedly?"
+    ],
+    "remediation_hint": "Double-quote shell expansions (\"$VAR\") or pass argv lists with subprocess.run(..., shell=False).",
+    "cwe": "CWE-78"
+  },
+  {
+    "id": "CLI-PICKLE-001",
+    "title": "Unsafe Python binary deserialization (pickle / marshal / shelve)",
+    "category": "insecure-deserialization",
+    "default_severity": "high",
+    "file_globs": ["*.py"],
+    "pattern": "\\b(?:pickle\\.loads?|marshal\\.loads?|shelve\\.open)\\s*\\(",
+    "exclude_guard": "(?:hmac\\.compare_digest|signature_verified)",
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is the serialized stream strictly local/trusted or could an external file reach load()?"
+    ],
+    "remediation_hint": "Replace pickle/marshal/shelve with JSON or another non-executing data format.",
+    "cwe": "CWE-502"
+  },
+  {
+    "id": "CLI-CSVINJ-001",
+    "title": "CSV export writer without formula-injection neutralization",
+    "category": "csv-injection",
+    "default_severity": "low",
+    "file_globs": ["*.py"],
+    "pattern": "\\bcsv\\.writer\\s*\\([^\\n)]{1,80}\\)(?:\\.writerow)?",
+    "exclude_guard": "(?:sanitize_csv|escape_csv|startswith\\(\\([\"']=[\\S\\s]{0,20}|neutralize)",
+    "capability_provides": ["xss_reflected"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Could untrusted cell strings beginning with =, +, -, or @ execute spreadsheet formulas when opened?"
+    ],
+    "remediation_hint": "Prefix user-controlled cells starting with '=', '+', '-', '@', or tab/CR with a leading single quote.",
+    "cwe": "CWE-1236"
   }
 ]

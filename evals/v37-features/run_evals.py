@@ -139,9 +139,13 @@ def main() -> int:
         print("PASS: #95 multi-baseline layering (org + repo)")
 
         # 9. #96 export-vectors, #97 Slack webhook formatter, #98 serve --local --once, #99 hotspots, #100 check-csp
+        expected_rules = sum(
+            len(json.loads(pf.read_text(encoding="utf-8")))
+            for pf in sorted((REPO_ROOT / "shared" / "rule_packs").glob("*.json"))
+        )
         vec_out = root / "vectors.json"
         assert _run(["export-vectors", "--out", str(vec_out)]).returncode == 0
-        assert json.loads(vec_out.read_text(encoding="utf-8"))["vector_count"] == 87
+        assert json.loads(vec_out.read_text(encoding="utf-8"))["vector_count"] == expected_rules
 
         bl = root / "bl.json"
         bl.write_text(json.dumps({"schema_version": "1.0", "entries": [{"fingerprint": "fp_v1:1", "rule_id": "R1", "file": "a.py", "line": 1, "expires_at": "2027-01-05"}]}), encoding="utf-8")

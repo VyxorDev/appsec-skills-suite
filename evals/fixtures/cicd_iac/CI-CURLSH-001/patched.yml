@@ -1,0 +1,10 @@
+name: ci
+on: push
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -fsSL https://example.com/tool.tgz -o tool.tgz
+          echo "abcd  tool.tgz" | sha256sum -c -
+          tar -xzf tool.tgz

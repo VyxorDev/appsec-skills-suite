@@ -95,7 +95,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", default=str(REPO_ROOT), help="Repository root directory.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true", help="Write SHA256SUMS.")
-    mode.add_argument("--verify", action="store_true", help="Verify SHA256SUMS.")
+    mode.add_argument("--verify", action="store_true", help="Verify SHA256SUMS strictly (modified/missing/extra).")
+    mode.add_argument("--check", action="store_true", help="Alias for --verify.")
     args = parser.parse_args(argv)
 
     root = Path(args.root).resolve()

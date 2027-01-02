@@ -1,7 +1,7 @@
 [scan]
 # Vendored copies under skills/*/_shared/ are byte-for-byte synced from shared/
 # (verified by scripts/sync_shared.py --check); scan canonical shared/ directly.
-exclude_paths = ["skills/*/_shared/**", "dist/**"]
+exclude_paths = ["skills/*/_shared/**", "dist/**", "build/**"]
 
 [posture]
 max_unmitigated_critical = 0

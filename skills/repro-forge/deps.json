@@ -1,0 +1,9 @@
+{
+  "schema_version": "1.0",
+  "skill": "repro-forge",
+  "shared_files": [
+    "validate_finding.py",
+    "finding-schema.json",
+    "check_gates.py"
+  ]
+}

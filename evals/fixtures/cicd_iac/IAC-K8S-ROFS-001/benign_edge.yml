@@ -1,0 +1,3 @@
+metadata:
+  annotations:
+    note: "require readOnlyRootFilesystem: true in prod"

@@ -243,11 +243,15 @@ def main() -> int:
         print("PASS: #38 exit-code matrix & --strict exit 3 on expired baseline")
 
         # #39 validate-rules linter
+        expected_rules = sum(
+            len(json.loads(pf.read_text(encoding="utf-8")))
+            for pf in sorted((REPO_ROOT / "shared" / "rule_packs").glob("*.json"))
+        )
         pvr = _run(["validate-rules", "--json"])
         assert pvr.returncode == 0, pvr.stdout + pvr.stderr
         vr = json.loads(pvr.stdout)
-        assert vr["valid"] is True and vr["rules_checked"] == 87, vr
-        print("PASS: #39 validate-rules validated 87 rules with 0 errors")
+        assert vr["valid"] is True and vr["rules_checked"] == expected_rules and expected_rules >= 120, vr
+        print(f"PASS: #39 validate-rules validated {expected_rules} rules with 0 errors")
 
         # #40 fuzz-rules differential fixture fuzzer
         pfr = _run(["fuzz-rules", "--json"])

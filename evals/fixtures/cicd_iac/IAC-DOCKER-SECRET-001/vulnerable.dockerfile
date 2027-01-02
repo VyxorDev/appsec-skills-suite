@@ -1,0 +1,3 @@
+FROM python:3.12-slim
+ENV API_KEY=sk-live-1234567890
+USER 1000

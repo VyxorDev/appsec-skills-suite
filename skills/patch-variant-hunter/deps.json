@@ -1,0 +1,9 @@
+{
+  "schema_version": "1.0",
+  "skill": "patch-variant-hunter",
+  "shared_files": [
+    "comment_stripper.py",
+    "validate_finding.py",
+    "finding-schema.json"
+  ]
+}

@@ -1,0 +1,7 @@
+name: call
+on: push
+jobs:
+  deploy:
+    uses: ./.github/workflows/deploy.yml
+    secrets:
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}

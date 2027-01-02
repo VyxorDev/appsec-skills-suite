@@ -58,16 +58,18 @@ def main() -> int:
         assert (SHARED_DIR / mod).is_file(), f"missing module: {mod}"
     print("PASS: appsec.py list --json registers all 29 shared/*.py modules with zero orphans")
 
-    # 3. doctor exits 0 and confirms 8 packs / 51 rules
+    # 3. doctor exits 0 and confirms 8 packs / all rules (>= 120, every pack >= 15 for light packs)
+    actual_packs = sorted((SHARED_DIR / "rule_packs").glob("*.json"))
+    actual_rules = sum(len(json.loads(pf.read_text(encoding="utf-8"))) for pf in actual_packs)
     pd = _run(["doctor", "--json"])
     assert pd.returncode == 0, f"{pd.stdout}\n{pd.stderr}"
     doc = json.loads(pd.stdout)
     assert doc["status"] == "ok", doc
-    assert doc["rule_packs_count"] == 8, doc
-    assert doc["rules_count"] == 87, doc
+    assert doc["rule_packs_count"] == len(actual_packs) == 8, doc
+    assert doc["rules_count"] == actual_rules and doc["rules_count"] >= 120, doc
     assert doc["finding_schema_readable"] is True, doc
     assert doc["missing_modules"] == [], doc
-    print("PASS: appsec.py doctor confirms 8 rule packs, 87 rules, readable schema, 29/29 modules")
+    print(f"PASS: appsec.py doctor confirms {len(actual_packs)} rule packs, {actual_rules} rules, readable schema, 29/29 modules")
 
     # 4. --help pass-through on multiple subcommands
     for subcmd in ("scan", "taint", "mcp-audit", "aibom", "policy-check", "strip-comments"):

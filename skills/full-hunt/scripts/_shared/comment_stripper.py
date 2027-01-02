@@ -8,8 +8,9 @@ import tokenize
 from pathlib import Path
 
 C_STYLE_EXTENSIONS = frozenset(
-    {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".c", ".h", ".cpp", ".cc", ".hpp", ".java"}
+    {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".c", ".h", ".cpp", ".cc", ".hpp", ".java", ".php"}
 )
+HASH_STYLE_EXTENSIONS = frozenset({".sh", ".bash", ".zsh", ".rb"})
 
 
 def _strip_python_comments(text: str) -> str:
@@ -128,6 +129,37 @@ def _strip_c_style_comments(text: str) -> str:
     return "".join(out)
 
 
+def _strip_hash_style_comments(text: str) -> str:
+    """Line-preserving `#` comment stripper for shell/Ruby (preserves shebang line 1)."""
+    out: list[str] = []
+    for idx, line in enumerate(text.splitlines(keepends=True)):
+        if idx == 0 and line.startswith("#!"):
+            out.append(line)
+            continue
+        in_str: str | None = None
+        escaped = False
+        chars = list(line)
+        for i, ch in enumerate(chars):
+            if escaped:
+                escaped = False
+                continue
+            if in_str is not None:
+                if ch == "\\" and in_str != "'":
+                    escaped = True
+                elif ch == in_str:
+                    in_str = None
+                continue
+            if ch in ('"', "'"):
+                in_str = ch
+            elif ch == "#" and (i == 0 or chars[i - 1].isspace() or chars[i - 1] in ";|&"):
+                for j in range(i, len(chars)):
+                    if chars[j] not in ("\r", "\n"):
+                        chars[j] = " "
+                break
+        out.append("".join(chars))
+    return "".join(out)
+
+
 def strip_comments_preserve_lines(text: str, rel_path: str) -> str:
     """Replace comments with spaces while keeping line numbers identical."""
     suffix = Path(rel_path).suffix.lower()
@@ -135,6 +167,8 @@ def strip_comments_preserve_lines(text: str, rel_path: str) -> str:
         return _strip_python_comments(text)
     if suffix in C_STYLE_EXTENSIONS:
         return _strip_c_style_comments(text)
+    if suffix in HASH_STYLE_EXTENSIONS:
+        return _strip_hash_style_comments(text)
     return text
 
 

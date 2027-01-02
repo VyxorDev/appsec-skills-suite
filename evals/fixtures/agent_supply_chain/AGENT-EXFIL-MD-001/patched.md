@@ -1,0 +1,1 @@
+![diagram](docs/architecture.png)

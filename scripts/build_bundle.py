@@ -104,6 +104,17 @@ def build_bundle() -> int:
         shutil.copyfile(p, BUNDLE_DIR / "scripts" / "shared" / "rule_packs" / p.name)
         count += 1
 
+    for subpkg in ("scanner", "taint"):
+        pkg_dir = SHARED_DIR / subpkg
+        if pkg_dir.is_dir():
+            for p in sorted(pkg_dir.rglob("*")):
+                if p.is_file() and "__pycache__" not in p.parts and p.suffix in (".py", ".json"):
+                    rel = p.relative_to(SHARED_DIR)
+                    dst = BUNDLE_DIR / "scripts" / "shared" / rel
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(p, dst)
+                    count += 1
+
     for skill_name, ref_name in KEY_REFERENCES:
         src = SKILLS_DIR / skill_name / "references" / ref_name
         if not src.is_file():
@@ -145,6 +156,16 @@ def check_bundle() -> int:
         dst = BUNDLE_DIR / "scripts" / "shared" / "rule_packs" / p.name
         if not dst.is_file() or _sha256(p) != _sha256(dst):
             issues.append(f"DRIFT: scripts/shared/rule_packs/{p.name}")
+
+    for subpkg in ("scanner", "taint"):
+        pkg_dir = SHARED_DIR / subpkg
+        if pkg_dir.is_dir():
+            for p in sorted(pkg_dir.rglob("*")):
+                if p.is_file() and "__pycache__" not in p.parts and p.suffix in (".py", ".json"):
+                    rel = p.relative_to(SHARED_DIR)
+                    dst = BUNDLE_DIR / "scripts" / "shared" / rel
+                    if not dst.is_file() or _sha256(p) != _sha256(dst):
+                        issues.append(f"DRIFT: scripts/shared/{rel.as_posix()}")
 
     for skill_name, ref_name in KEY_REFERENCES:
         src = SKILLS_DIR / skill_name / "references" / ref_name

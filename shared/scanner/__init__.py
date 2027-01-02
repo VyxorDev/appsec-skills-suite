@@ -1,0 +1,82 @@
+"""Modular rule-pack scanner subpackage."""
+
+from __future__ import annotations
+
+from .cli import main
+from .context import (
+    _CTX_RULES,
+    _context_suppresses_hit,
+    _extract_balanced_args,
+    _extract_call_at_line,
+    _is_py_static_path_expr,
+    _split_call_args,
+    _strip_c_casts,
+)
+from .filter import (
+    AI_STEERING_BASENAMES,
+    HUNK_HEADER_RE,
+    IGNORE_DIRECTIVE_RE,
+    PR_TEST_FUNC_DELETE_RE,
+    PR_TEST_SKIP_ADD_RE,
+    _check_inline_suppression,
+    _compute_diff_changed_lines,
+    _evaluate_pr_guard,
+    _is_ai_steering_file,
+    _is_test_path,
+    _line_matches_diff,
+    _load_baseline_entries,
+    _load_baseline_fps,
+    _load_known_fps,
+    _parse_inline_ignore,
+    _parse_unified_diff,
+    _run_git_diff,
+    _strip_dot_slash,
+    _write_baseline,
+    compute_fp_v1,
+)
+from .loader import (
+    CACHE_SCHEMA_VERSION,
+    CONFIG_EXTENSIONS,
+    DEFAULT_EXCLUDED_DIRS,
+    DEFAULT_FILE_TIMEOUT_SEC,
+    DEFAULT_MAX_FILE_BYTES,
+    DEFAULT_TEST_FILE_GLOBS,
+    RAW_SCAN_RULE_IDS,
+    RULE_PACKS_DIR,
+    SCHEMA_VERSION,
+    SEVERITY_RANK,
+    SYMBOL_PATTERNS,
+    _collect_files,
+    _compile_rule,
+    _find_symbol,
+    _is_binary,
+    _load_rule_packs,
+    _load_scan_cache,
+    _make_snippet,
+    _matches_any_glob,
+    _rules_digest,
+    _save_scan_cache,
+)
+from .matcher import _to_findings, scan_repo
+
+__all__ = [
+    "AI_STEERING_BASENAMES",
+    "CACHE_SCHEMA_VERSION",
+    "CONFIG_EXTENSIONS",
+    "DEFAULT_EXCLUDED_DIRS",
+    "DEFAULT_FILE_TIMEOUT_SEC",
+    "DEFAULT_MAX_FILE_BYTES",
+    "DEFAULT_TEST_FILE_GLOBS",
+    "HUNK_HEADER_RE",
+    "IGNORE_DIRECTIVE_RE",
+    "PR_TEST_FUNC_DELETE_RE",
+    "PR_TEST_SKIP_ADD_RE",
+    "RAW_SCAN_RULE_IDS",
+    "RULE_PACKS_DIR",
+    "SCHEMA_VERSION",
+    "SEVERITY_RANK",
+    "SYMBOL_PATTERNS",
+    "compute_fp_v1",
+    "main",
+    "scan_repo",
+]

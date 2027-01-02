@@ -25,11 +25,24 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Architecture and zero-dependency guardrails
+        run: python scripts/check_architecture.py
+
+      - name: Isolated site-free (-I -S) zero-dependency smoke test
+        run: |
+          python -I -S appsec.py --version
+          python -I -S appsec.py doctor --json
+
       - name: Run full eval suite
         run: python run_all_evals.py
+
+      - name: Enforce benchmark precision (>=0.95) and clean-corpus FPR (<=0.05)
+        run: |
+          python shared/benchmark.py --min-precision 0.95 --min-recall 0.95 --max-fpr 0.05 --show-packs
+          python shared/benchmark.py --engine taint --min-precision 0.95 --min-recall 0.95 --max-fpr 0.05 --show-langs
 
       - name: Wheel install and console-script smoke test
         shell: bash
         run: |
           python -m pip install --no-deps .
-          python -c "import json, subprocess, tempfile; tmp = tempfile.mkdtemp(prefix='appsec-wheel-'); v = subprocess.run(['appsec', '--version'], cwd=tmp, text=True, capture_output=True, check=True); assert '3.3.0' in v.stdout, v.stdout; d = subprocess.run(['appsec', 'doctor', '--json'], cwd=tmp, text=True, capture_output=True, check=True); dj = json.loads(d.stdout); assert dj['status'] == 'ok' and dj['rule_packs_count'] == 8 and dj['rules_count'] == 87 and dj['finding_schema_readable'] is True and dj['missing_modules'] == [], dj; l = subprocess.run(['appsec', 'list', '--json'], cwd=tmp, text=True, capture_output=True, check=True); assert json.loads(l.stdout)['count'] == 29, l.stdout; print('WHEEL_SMOKE_PASS:', v.stdout.strip(), 'mode=' + dj['install_mode'], 'packs=' + str(dj['rule_packs_count']), 'rules=' + str(dj['rules_count']))"
+          python -c "import glob, json, subprocess, tempfile; tmp = tempfile.mkdtemp(prefix='appsec-wheel-'); expected = sum(len(json.load(open(p, encoding='utf-8'))) for p in glob.glob('shared/rule_packs/*.json')); v = subprocess.run(['appsec', '--version'], cwd=tmp, text=True, capture_output=True, check=True); assert '3.3.0' in v.stdout, v.stdout; d = subprocess.run(['appsec', 'doctor', '--json'], cwd=tmp, text=True, capture_output=True, check=True); dj = json.loads(d.stdout); assert dj['status'] == 'ok' and dj['rule_packs_count'] == 8 and dj['rules_count'] == expected and dj['finding_schema_readable'] is True and dj['missing_modules'] == [], dj; l = subprocess.run(['appsec', 'list', '--json'], cwd=tmp, text=True, capture_output=True, check=True); assert json.loads(l.stdout)['count'] == 29, l.stdout; print('WHEEL_SMOKE_PASS:', v.stdout.strip(), 'mode=' + dj['install_mode'], 'packs=' + str(dj['rule_packs_count']), 'rules=' + str(dj['rules_count']))"

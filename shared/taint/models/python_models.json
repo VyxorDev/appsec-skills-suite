@@ -1,0 +1,47 @@
+{
+  "web_request_attrs": [
+    "args",
+    "form",
+    "json",
+    "data",
+    "values",
+    "headers",
+    "cookies",
+    "GET",
+    "POST"
+  ],
+  "llm_call_attrs": [
+    "invoke",
+    "run",
+    "generate_content"
+  ],
+  "sanitizer_tags": {
+    "int": ["all"],
+    "float": ["all"],
+    "bool": ["all"],
+    "shlex.quote": ["cmd"],
+    "pipes.quote": ["cmd"],
+    "html.escape": ["html"],
+    "markupsafe.escape": ["html"],
+    "bleach.clean": ["html"],
+    "urllib.parse.quote": ["url_component"],
+    "urllib.parse.quote_plus": ["url_component"],
+    "re.escape": ["regex"],
+    "os.path.basename": ["path"]
+  },
+  "semantic_sanitizers": [
+    "html.escape",
+    "markupsafe.escape",
+    "bleach.clean",
+    "shlex.quote",
+    "urllib.parse.quote"
+  ],
+  "sibling_guard_names": [
+    "require_auth",
+    "check_auth",
+    "check_permission",
+    "validate_origin",
+    "verify_csrf",
+    "enforce_tenant"
+  ]
+}
