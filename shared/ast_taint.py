@@ -896,7 +896,7 @@ def _collect_py_files(repo: Path, include_tests: bool) -> list[tuple[Path, str]]
 def _dedupe_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     best: dict[tuple[str, int, str, str], dict[str, Any]] = {}
     for f in findings:
-        key = (str(f["file"]), int(f["sink_line"]), str(f["rule_id"]), str(f["source"]))
+        key = (str(f["file"]), int(f["sink_line"]), str(f["rule_id"]), str(f.get("source", "")))
         prev = best.get(key)
         if prev is None or len(f.get("call_chain", [])) < len(prev.get("call_chain", [])):
             best[key] = f
@@ -1230,6 +1230,7 @@ def _scan_js_go_cross_file(
                             "sink_file": target_rel,
                             "sink_line": sink_line,
                             "scope": cname,
+                            "source": f"js_ts:{rel}:{line_idx}",
                             "call_chain": [f"{rel}:{line_idx}", f"{target_rel}:{target_fn}:{sink_line}"],
                             "language": "js_ts",
                         }
@@ -1258,9 +1259,8 @@ def _scan_js_go_cross_file(
         for line_idx, line in enumerate(text.splitlines(), start=1):
             if not _GO_SOURCE_RE.search(line):
                 continue
-            for cm in _CALL_ARG_RE.finditer(line):
-                cname, args_str = cm.group(1), cm.group(2)
-                if cname not in go_sink_fns or not _GO_SOURCE_RE.search(args_str):
+            for cname in sorted(go_sink_fns.keys()):
+                if not re.search(rf"\b{re.escape(cname)}\s*\(", line):
                     continue
                 for target_rel, _pidx, rule_id, sev, cwe, sink_line, title in go_sink_fns[cname]:
                     edges.append({"from": rel, "to": target_rel, "symbol": cname, "lang": "go"})
@@ -1275,6 +1275,7 @@ def _scan_js_go_cross_file(
                             "sink_file": target_rel,
                             "sink_line": sink_line,
                             "scope": cname,
+                            "source": f"go:{rel}:{line_idx}",
                             "call_chain": [f"{rel}:{line_idx}", f"{target_rel}:{cname}:{sink_line}"],
                             "language": "go",
                         }

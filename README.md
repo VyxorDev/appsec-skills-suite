@@ -32,7 +32,7 @@ Actual output from this repo:
 
 ```text
 $ python appsec.py doctor
-DOCTOR: status=ok version=2.8.0 python=3.12.10 mode=repo-checkout packs=8 rules=51 schema_ok=True modules=28/28
+DOCTOR: status=ok version=2.9.0 python=3.12.10 mode=repo-checkout packs=8 rules=51 schema_ok=True modules=29/29
 
 $ python appsec.py posture --repo .
 POSTURE: score=100/100 checks_passed=6/6
@@ -40,7 +40,7 @@ POSTURE: score=100/100 checks_passed=6/6
 
 ## Why this exists
 
-Most AppSec scanners pull in heavy runtimes, Docker images, or hosted API keys, and still miss AI coding-agent risks like MCP tool poisoning, `.claude`/`.cursor` repo-open hooks, and slopsquatted dependencies. This repo keeps **28 shared modules**, **8 rule packs (51 rules)**, **21 read-only MCP tools**, **36/36 passing eval suites**, and the BOM/VEX generators in pure Python 3.11+ stdlib so everything runs offline in CI, `pre-commit`, or any local coding client.
+Most AppSec scanners pull in heavy runtimes, Docker images, or hosted API keys, and still miss AI coding-agent risks like MCP tool poisoning, `.claude`/`.cursor` repo-open hooks, and slopsquatted dependencies. This repo keeps **29 shared modules**, **8 rule packs (51 rules)**, **21 read-only MCP tools**, **38/38 passing eval suites**, and the BOM/VEX generators in pure Python 3.11+ stdlib so everything runs offline in CI, `pre-commit`, or any local coding client.
 
 ## How it fits together
 
@@ -88,15 +88,15 @@ flowchart LR
 
 | Area | Modules | Verified numbers |
 | --- | --- | --- |
-| SAST & AST taint | `scan_rules.py`, `ast_taint.py`, `comment_stripper.py` | 51 rules in 8 packs; inter-procedural v2 taint; 36/36 eval suites |
-| AI & MCP supply-chain | `audit_agent_configs.py`, `mcp_audit.py`, `audit_nhi.py`, `check_deps.py`, `dep_reachability.py` | 21 read-only MCP tools; poisoning, shadowing, rug-pull v2, NHI (`ASI03`), Auto-VEX |
+| SAST & AST taint | `scan_rules.py`, `ast_taint.py`, `comment_stripper.py` | 51 rules in 8 packs; inter-procedural Python v2 + JS/TS & Go cross-file index; 38/38 eval suites |
+| AI & MCP supply-chain | `audit_agent_configs.py`, `mcp_audit.py`, `audit_nhi.py`, `check_deps.py`, `dep_reachability.py` | 21 read-only MCP tools; `mcp lock`/`verify`, poisoning, shadowing, NHI (`ASI03`), Auto-VEX & upgrade hints |
 | Secrets & CI/CD | `scan_secrets.py`, `audit_workflows.py` | Redacted signature + entropy scan; GHA SHA-pin & pwn-request checks |
 | API & IaC | `audit_api_contracts.py`, `audit_iac.py` | OpenAPI 3.x, GraphQL SDL, Dockerfile, Compose, K8s, Terraform |
 | BOM & compliance | `generate_aibom.py`, `generate_cbom.py`, `generate_provenance.py`, `map_frameworks.py` | CycloneDX 1.7 AI/ML-BOM, CBOM/PQC, SLSA v1.0, VEX, OWASP `ASI01`–`ASI10` & NIST SP 800-218A |
-| Governance & autofix | `audit_repo_posture.py`, `audit_licenses.py`, `autofix.py`, `policy_loader.py` | 0–100 repo posture score; dry-run-by-default patch proposals |
+| Governance & autofix | `audit_repo_posture.py`, `audit_licenses.py`, `autofix.py`, `policy_loader.py`, `benchmark.py` | 0–100 repo posture; `--diff`/`--verify-cmd` autofix rollback; baseline expiry; TP/FP benchmark harness |
 
 <details>
-<summary>Full CLI reference (28 subcommands)</summary>
+<summary>Full CLI reference (29 subcommands)</summary>
 
 | Subcommand | Module (`shared/`) | Category | Purpose |
 | --- | --- | --- | --- |
@@ -128,8 +128,9 @@ flowchart LR
 | `validate-skill` | `validate_skill.py` | Validation | AAIF `SKILL.md` frontmatter and reference-path linter |
 | `policy-check` | `policy_loader.py` | Governance | Validate `.appsec.toml` policy file and print normalized summary |
 | `strip-comments` | `comment_stripper.py` | Utility | Line-preserving comment stripper on a target file or stdin |
+| `benchmark` | `benchmark.py` | Validation | Rule-pack precision/recall benchmark harness against a golden TP/FP corpus |
 
-Pass `--help` after any subcommand (for example `appsec scan --help`) to see its native flags. Built-in meta commands: `--version`, `list [--json]`, and `doctor [--json]`.
+Pass `--help` after any subcommand (for example `appsec scan --help`) to see its native flags. Built-in meta commands: `--version`, `list [--json]`, and `doctor [--json]`. Shorthand: `appsec mcp lock` / `appsec mcp verify` forwards to `mcp-audit`.
 
 </details>
 
@@ -152,11 +153,12 @@ jobs:
         with:
           fetch-depth: 0
       - id: appsec
-        uses: VyxorDev/appsec-skills-suite@v2.8.0
+        uses: VyxorDev/appsec-skills-suite@v2.9.0
         with:
           target: .
           fail-on: high
           sarif-output: appsec-results.sarif
+          pr-comments-output: pr-comments.json # optional inline review comment JSON
       - if: always()
         uses: github/codeql-action/upload-sarif@v3
         with:
@@ -170,7 +172,7 @@ Defined in [.pre-commit-hooks.yaml](.pre-commit-hooks.yaml):
 ```yaml
 repos:
   - repo: https://github.com/VyxorDev/appsec-skills-suite
-    rev: v2.8.0
+    rev: v2.9.0
     hooks:
       - id: appsec-staged-scan
       - id: appsec-secrets
@@ -216,16 +218,26 @@ Verify the tracked SHA-256 manifest ([SHA256SUMS](SHA256SUMS)):
 python scripts/build_checksums.py --verify
 ```
 
+## v2.9.0 highlights
+
+- **MCP lock/verify**: `appsec mcp lock --tools-json tools.json` writes `mcp-tools.lock.json`; `appsec mcp verify --tools-json tools.json` fails on drift.
+- **Benchmark harness**: `appsec benchmark --min-precision 0.8 --min-recall 0.8` scores precision/recall/F1 per rule pack on a golden TP/FP corpus.
+- **Autofix dry-run + verify rollback**: `appsec autofix --repo . --diff` previews unified diffs; `--apply --verify-cmd "pytest"` rolls back automatically on non-zero exit.
+- **Baseline aging & ownership**: `.appsec-baseline.json` entries accept optional `expires_at`, `reason`, `owner`, and `added_at` validated against `[baseline]` policy rules (`max_age_days`, `require_reason`, `require_owner`).
+- **PR inline comments**: `export_sarif.py --emit-pr-comments comments.json` (and `action.yml`'s `pr-comments-output`) emits GitHub review-comment JSON.
+- **Cross-file taint & upgrade hints**: `ast_taint.py` indexes cross-file JS/TS and Go flows alongside Python v2, and `dep_reachability.py` attaches `upgrade_hint` on reachable legacy packages.
+
 ## Scope and limitations
 
-- `ast_taint.py` is intra-procedural. It tracks taint inside each function or module, not across separate functions or files.
+- `ast_taint.py` tracks inter-procedural flows in Python and uses a lightweight symbol/import index for cross-file JS/TS and Go patterns; it is not a full compiler type-checker.
 - Scans are offline and static by default. They do not run exploits or contact package registries unless you explicitly pass `--verify-registries` to `appsec deps`.
 - Regex rules are tuned for low false positives. Pair them with code review for authorization and business-logic bugs.
 
 ## Development and verification
 
 ```bash
-python run_all_evals.py                # 30/30 eval suites
+python run_all_evals.py                # 38/38 eval suites
+python shared/benchmark.py             # golden TP/FP precision/recall gate
 python evals/regression/run_evals.py   # 38/38 paired vulnerable/patched rules
 python scripts/sync_shared.py --check  # vendored skill copies match shared/
 python scripts/build_bundle.py --check # dist/appsec-suite-bundle matches source
