@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "finding-schema.json",
   "title": "Finding Record",
-  "description": "Unified finding/lead contract shared by skills and scanners in appsec-skills-suite (v0.2.0 additive).",
+  "description": "Unified finding/lead contract shared by skills and scanners in appsec-skills-suite (v0.3.0 additive).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -45,7 +45,13 @@
         "chain-weaver",
         "repro-forge",
         "scan-rules",
-        "surface-probe"
+        "surface-probe",
+        "mcp-audit",
+        "agent-configs",
+        "nhi-audit",
+        "ast-taint",
+        "dep-reachability",
+        "framework-posture"
       ]
     },
     "category": {
@@ -181,6 +187,19 @@
     "owasp_agentic": {
       "type": ["string", "null"],
       "description": "Optional OWASP Top 10 for Agentic Applications 2026 ID (ASI01-ASI10)."
+    },
+    "nist_ai_ssdf": {
+      "type": ["string", "null"],
+      "description": "Optional NIST SP 800-218A (AI SSDF) control ID (e.g. PO.1.1, PW.7.2)."
+    },
+    "nhi_id": {
+      "type": ["string", "null"],
+      "description": "Optional Non-Human Identity identifier (e.g. nhi:iam:deploy-role)."
+    },
+    "reachability": {
+      "type": ["string", "null"],
+      "enum": ["reachable", "dev-only", "unused", "unknown", null],
+      "description": "Optional static dependency reachability classification."
     },
     "remediation": {
       "type": ["string", "null"],

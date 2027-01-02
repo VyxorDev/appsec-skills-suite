@@ -56,7 +56,7 @@ def main() -> int:
         res = init["result"]
         assert res["protocolVersion"] == "2024-11-05"
         assert res["serverInfo"]["name"] == "appsec-skills-suite"
-        assert res["serverInfo"]["version"] == "2.7.0"
+        assert res["serverInfo"]["version"] == "2.8.0"
         assert "tools" in res["capabilities"]
 
         # 2. notifications/initialized (must produce NO response)
@@ -89,6 +89,9 @@ def main() -> int:
             "scan_secrets",
             "generate_aibom",
             "audit_workflows",
+            "audit_nhi",
+            "map_security_posture",
+            "analyze_dep_reachability",
         ]
         assert tool_names == expected_tools, f"Unexpected tools: {tool_names}"
 

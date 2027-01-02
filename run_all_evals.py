@@ -42,6 +42,11 @@ SUITES: tuple[tuple[str, list[str]], ...] = (
     ("unified-cli", [sys.executable, "evals/cli/run_evals.py"]),
     ("standalone-install", [sys.executable, "evals/standalone/run_evals.py"]),
     ("e2e-pipeline", [sys.executable, "evals/e2e/run_pipeline_eval.py"]),
+    ("mcp-poisoning-and-drift", [sys.executable, "evals/mcp-poisoning/run_evals.py"]),
+    ("nhi-inventory-audit", [sys.executable, "evals/nhi-audit/run_evals.py"]),
+    ("ast-taint-v2-interproc", [sys.executable, "evals/ast-taint-v2/run_evals.py"]),
+    ("dep-reachability-vex", [sys.executable, "evals/dep-reachability/run_evals.py"]),
+    ("framework-posture-matrix", [sys.executable, "evals/framework-posture/run_evals.py"]),
 )
 
 

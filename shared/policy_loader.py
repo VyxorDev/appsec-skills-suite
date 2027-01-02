@@ -11,6 +11,7 @@ from typing import Any
 
 VALID_SEVERITIES = frozenset({"info", "low", "medium", "high", "critical"})
 VALID_OWASP_AGENTIC = frozenset({f"ASI{i:02d}" for i in range(1, 11)})
+VALID_FRAMEWORKS = frozenset({"owasp-agentic-2026", "nist-ai-ssdf", "all"})
 
 
 def _utf8_stdio() -> None:
@@ -28,6 +29,10 @@ def load_policy(policy_path: Path | None) -> dict[str, Any]:
         "scan": {"exclude_paths": [], "fail_on": None},
         "severity_overrides": {},
         "licenses": {"deny": [], "warn_unknown": True},
+        "posture": {
+            "max_unmitigated_critical": 0,
+            "enabled_frameworks": ["owasp-agentic-2026", "nist-ai-ssdf"],
+        },
         "custom_rules": [],
     }
     if policy_path is None or not policy_path.is_file():
@@ -75,6 +80,17 @@ def load_policy(policy_path: Path | None) -> dict[str, Any]:
     if not isinstance(warn_unknown, bool):
         raise ValueError("Policy '[licenses].warn_unknown' must be a boolean.")
 
+    # [posture]
+    posture_raw = raw.get("posture", {})
+    if not isinstance(posture_raw, dict):
+        raise ValueError("Policy '[posture]' must be a table.")
+    max_crit = posture_raw.get("max_unmitigated_critical", 0)
+    if not isinstance(max_crit, int) or isinstance(max_crit, bool) or max_crit < 0:
+        raise ValueError("Policy '[posture].max_unmitigated_critical' must be a non-negative integer.")
+    en_fw = posture_raw.get("enabled_frameworks", ["owasp-agentic-2026", "nist-ai-ssdf"])
+    if not isinstance(en_fw, list) or not all(isinstance(x, str) and x in VALID_FRAMEWORKS for x in en_fw):
+        raise ValueError(f"Policy '[posture].enabled_frameworks' must contain only valid frameworks: {sorted(VALID_FRAMEWORKS)}")
+
     # [[custom_rules]]
     custom_raw = raw.get("custom_rules", [])
     if not isinstance(custom_raw, list):
@@ -115,6 +131,9 @@ def load_policy(policy_path: Path | None) -> dict[str, Any]:
         if owasp_ag is not None:
             if not isinstance(owasp_ag, str) or owasp_ag not in VALID_OWASP_AGENTIC:
                 raise ValueError(f"Policy custom_rules[{rid!r}] invalid owasp_agentic {owasp_ag!r}")
+        nist_ssdf = rule.get("nist_ai_ssdf")
+        if nist_ssdf is not None and (not isinstance(nist_ssdf, str) or not nist_ssdf.strip()):
+            raise ValueError(f"Policy custom_rules[{rid!r}] invalid nist_ai_ssdf {nist_ssdf!r}")
 
         custom_rules.append(
             {
@@ -124,6 +143,7 @@ def load_policy(policy_path: Path | None) -> dict[str, Any]:
                 "default_severity": sev,
                 "cwe": str(rule.get("cwe", "")).strip(),
                 "owasp_agentic": owasp_ag or "",
+                "nist_ai_ssdf": nist_ssdf.strip() if isinstance(nist_ssdf, str) else "",
                 "file_globs": [g.strip() for g in globs],
                 "exclude_globs": [],
                 "pattern": regex_str,
@@ -142,6 +162,7 @@ def load_policy(policy_path: Path | None) -> dict[str, Any]:
         "scan": {"exclude_paths": [p.replace("\\", "/") for p in excl], "fail_on": fail_on},
         "severity_overrides": overrides,
         "licenses": {"deny": [d.strip() for d in deny_list], "warn_unknown": warn_unknown},
+        "posture": {"max_unmitigated_critical": max_crit, "enabled_frameworks": list(en_fw)},
         "custom_rules": custom_rules,
     }
 
@@ -167,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
         "scan": loaded["scan"],
         "severity_overrides": loaded["severity_overrides"],
         "licenses": loaded["licenses"],
+        "posture": loaded["posture"],
         "custom_rule_ids": [r["id"] for r in loaded["custom_rules"]],
     }
     print(json.dumps(out, indent=2))

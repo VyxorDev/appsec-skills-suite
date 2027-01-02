@@ -18,13 +18,16 @@ from audit_agent_configs import audit_agent_configs  # noqa: E402
 from audit_api_contracts import audit_api_repo  # noqa: E402
 from audit_iac import audit_iac_repo  # noqa: E402
 from audit_licenses import _load_policy, audit_licenses  # noqa: E402
+from audit_nhi import audit_nhi  # noqa: E402
 from audit_repo_posture import audit_posture  # noqa: E402
 from audit_workflows import audit_workflows  # noqa: E402
 from autofix import propose_fixes  # noqa: E402
+from dep_reachability import analyze_reachability  # noqa: E402
 from generate_aibom import generate_aibom  # noqa: E402
 from generate_cbom import generate_cbom  # noqa: E402
 from generate_threat_model import generate_threat_model  # noqa: E402
-from mcp_audit import audit_mcp_config, audit_tools_list  # noqa: E402
+from map_frameworks import build_repo_posture_matrix  # noqa: E402
+from mcp_audit import audit_mcp_config, audit_server_shadowing, audit_tools_list, verify_pins  # noqa: E402
 from scan_secrets import scan_repo_secrets  # noqa: E402
 from scan_rules import (  # noqa: E402
     _collect_files,
@@ -37,7 +40,7 @@ from validate_finding import DEFAULT_SCHEMA_PATH, load_json, validate_finding  #
 from validate_skill import parse_frontmatter  # noqa: E402
 
 SERVER_NAME = "appsec-skills-suite"
-SERVER_VERSION = "2.7.0"
+SERVER_VERSION = "2.8.0"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2024-11-05")
 
 JSONRPC_PARSE_ERROR = -32700
@@ -128,7 +131,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     },
     {
         "name": "audit_mcp_tools",
-        "description": "Audit MCP tool definitions (OWASP MCP03) and/or client config JSON offline.",
+        "description": "Audit MCP tool definitions (OWASP MCP03), shadowing, rug-pull pins, and client config JSON offline.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -141,16 +144,28 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "type": "object",
                     "description": "Optional MCP client config object containing mcpServers.",
                 },
+                "server_tools": {
+                    "type": "object",
+                    "description": "Optional map of server_name -> array of tool definitions for cross-server shadowing.",
+                },
+                "pins": {
+                    "type": "object",
+                    "description": "Optional v1/v2 pin snapshot object for offline rug-pull drift diffing.",
+                },
             },
             "additionalProperties": False,
         },
     },
     {
         "name": "run_ast_taint",
-        "description": "Run Python stdlib AST intra-procedural taint analysis on a directory.",
+        "description": "Run Python stdlib AST inter-procedural taint analysis (v2) on a directory.",
         "inputSchema": {
             "type": "object",
-            "properties": {"target_path": {"type": "string", "description": "Directory path to scan."}},
+            "properties": {
+                "target_path": {"type": "string", "description": "Directory path to scan."},
+                "mode": {"type": "string", "enum": ["inter", "intra"], "description": "Analysis mode (default: inter)."},
+                "max_depth": {"type": "integer", "minimum": 1, "maximum": 12, "description": "Max hop depth (default: 6)."},
+            },
             "required": ["target_path"],
             "additionalProperties": False,
         },
@@ -264,6 +279,50 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {"target_path": {"type": "string", "description": "Directory path to scan."}},
+            "required": ["target_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "audit_nhi",
+        "description": "Inventory Non-Human Identities (MCP, GHA, K8s, Docker, IAM) and flag over-privileged/hardcoded/unowned NHIs (ASI03).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target_path": {"type": "string", "description": "Directory path to scan."},
+                "mcp_configs": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional external MCP config JSON paths.",
+                },
+            },
+            "required": ["target_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "map_security_posture",
+        "description": "Map offline repo findings to OWASP Agentic Top 10 (2026 ASI01-ASI10) and NIST SP 800-218A posture matrix.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target_path": {"type": "string", "description": "Directory path to analyze."},
+                "framework": {
+                    "type": "string",
+                    "enum": ["owasp-agentic-2026", "nist-ai-ssdf", "all"],
+                    "description": "Compliance framework (default: owasp-agentic-2026).",
+                },
+            },
+            "required": ["target_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "analyze_dep_reachability",
+        "description": "Classify declared dependencies as reachable, dev-only, or unused via static AST/import analysis.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"target_path": {"type": "string", "description": "Directory path to analyze."}},
             "required": ["target_path"],
             "additionalProperties": False,
         },
@@ -498,7 +557,7 @@ def _handle_validate_finding(arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 def _handle_audit_mcp_tools(arguments: dict[str, Any]) -> dict[str, Any]:
-    allowed_keys = {"tools", "config"}
+    allowed_keys = {"tools", "config", "server_tools", "pins"}
     if set(arguments.keys()) - allowed_keys:
         return _tool_json(
             {"error": f"Unexpected arguments: {sorted(set(arguments.keys()) - allowed_keys)}"},
@@ -506,25 +565,45 @@ def _handle_audit_mcp_tools(arguments: dict[str, Any]) -> dict[str, Any]:
         )
     tools = arguments.get("tools")
     config = arguments.get("config")
-    if tools is None and config is None:
+    server_tools = arguments.get("server_tools")
+    pins = arguments.get("pins")
+    if tools is None and config is None and server_tools is None:
         return _tool_json(
-            {"error": "audit_mcp_tools requires at least one of 'tools' or 'config'."},
+            {"error": "audit_mcp_tools requires at least one of 'tools', 'config', or 'server_tools'."},
             is_error=True,
         )
     findings: list[dict[str, Any]] = []
     tools_count = 0
+    shadowing_conflicts = 0
     if tools is not None:
         if not isinstance(tools, list):
             return _tool_json({"error": "'tools' must be an array of objects."}, is_error=True)
-        tools_count = len(tools)
+        tools_count += len(tools)
         findings.extend(audit_tools_list(tools, "mcp:tools"))
+        if pins is not None:
+            if not isinstance(pins, dict):
+                return _tool_json({"error": "'pins' must be an object."}, is_error=True)
+            findings.extend(verify_pins(tools, pins, "mcp:tools"))
     if config is not None:
         if not isinstance(config, dict):
             return _tool_json({"error": "'config' must be an object."}, is_error=True)
         findings.extend(audit_mcp_config(config, "mcp:config"))
+    if server_tools is not None:
+        if not isinstance(server_tools, dict):
+            return _tool_json({"error": "'server_tools' must be an object mapping server names to tool arrays."}, is_error=True)
+        for srv_name, tlist in server_tools.items():
+            if isinstance(tlist, list):
+                tools_count += len(tlist)
+                findings.extend(audit_tools_list(tlist, f"{srv_name}:tools"))
+        sh_findings = audit_server_shadowing(server_tools)
+        shadowing_conflicts = sum(1 for f in sh_findings if f["rule_id"] == "MCP-POI-006")
+        findings.extend(sh_findings)
+    drift_diffs = [f["drift"] for f in findings if isinstance(f.get("drift"), dict)]
     return _tool_json(
         {
             "tools_audited": tools_count,
+            "shadowing_conflicts": shadowing_conflicts,
+            "drift_diffs": drift_diffs,
             "finding_count": len(findings),
             "findings": findings,
         }
@@ -544,10 +623,16 @@ def _require_target_dir(arguments: dict[str, Any], allowed: set[str] = {"target_
 
 
 def _handle_run_ast_taint(arguments: dict[str, Any]) -> dict[str, Any]:
-    target, err = _require_target_dir(arguments)
+    target, err = _require_target_dir(arguments, {"target_path", "mode", "max_depth"})
     if err is not None or target is None:
         return err  # type: ignore[return-value]
-    return _tool_json(scan_repo_taint(target, include_tests=False))
+    mode = str(arguments.get("mode", "inter"))
+    if mode not in ("inter", "intra"):
+        return _tool_json({"error": "'mode' must be 'inter' or 'intra'."}, is_error=True)
+    max_depth = arguments.get("max_depth", 6)
+    if not isinstance(max_depth, int) or isinstance(max_depth, bool) or not (1 <= max_depth <= 12):
+        return _tool_json({"error": "'max_depth' must be an integer between 1 and 12."}, is_error=True)
+    return _tool_json(scan_repo_taint(target, include_tests=False, mode=mode, max_depth=max_depth))
 
 
 def _handle_generate_cbom(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -640,6 +725,39 @@ def _handle_audit_workflows(arguments: dict[str, Any]) -> dict[str, Any]:
     return _tool_json({"workflows_checked": files_checked, "finding_count": len(findings), "findings": findings})
 
 
+def _handle_audit_nhi(arguments: dict[str, Any]) -> dict[str, Any]:
+    target, err = _require_target_dir(arguments, {"target_path", "mcp_configs"})
+    if err is not None or target is None:
+        return err  # type: ignore[return-value]
+    raw_cfgs = arguments.get("mcp_configs")
+    extra_cfgs: list[Path] | None = None
+    if raw_cfgs is not None:
+        if not isinstance(raw_cfgs, list) or not all(isinstance(p, str) and p.strip() for p in raw_cfgs):
+            return _tool_json({"error": "'mcp_configs' must be an array of non-empty path strings."}, is_error=True)
+        extra_cfgs = [Path(p).resolve() for p in raw_cfgs]
+    return _tool_json(audit_nhi(target, mcp_configs=extra_cfgs, include_tests=False))
+
+
+def _handle_map_security_posture(arguments: dict[str, Any]) -> dict[str, Any]:
+    target, err = _require_target_dir(arguments, {"target_path", "framework"})
+    if err is not None or target is None:
+        return err  # type: ignore[return-value]
+    framework = str(arguments.get("framework", "owasp-agentic-2026"))
+    if framework not in ("owasp-agentic-2026", "nist-ai-ssdf", "all"):
+        return _tool_json({"error": "'framework' must be owasp-agentic-2026, nist-ai-ssdf, or all."}, is_error=True)
+    posture, md = build_repo_posture_matrix(target, framework=framework, include_tests=False)
+    out = dict(posture)
+    out["markdown"] = md
+    return _tool_json(out)
+
+
+def _handle_analyze_dep_reachability(arguments: dict[str, Any]) -> dict[str, Any]:
+    target, err = _require_target_dir(arguments)
+    if err is not None or target is None:
+        return err  # type: ignore[return-value]
+    return _tool_json(analyze_reachability(target))
+
+
 TOOL_HANDLERS = {
     "list_skills": _handle_list_skills,
     "get_skill_playbook": _handle_get_skill_playbook,
@@ -659,6 +777,9 @@ TOOL_HANDLERS = {
     "scan_secrets": _handle_scan_secrets,
     "generate_aibom": _handle_generate_aibom,
     "audit_workflows": _handle_audit_workflows,
+    "audit_nhi": _handle_audit_nhi,
+    "map_security_posture": _handle_map_security_posture,
+    "analyze_dep_reachability": _handle_analyze_dep_reachability,
 }
 
 

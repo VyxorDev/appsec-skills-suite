@@ -18,7 +18,7 @@ from validate_finding import DEFAULT_SCHEMA_PATH, load_json, validate_finding  #
 
 SARIF_SCHEMA_URI = "https://json.schemastore.org/sarif-2.1.0.json"
 TOOL_NAME = "appsec-skills-suite"
-TOOL_VERSION = "2.7.0"
+TOOL_VERSION = "2.8.0"
 TOOL_INFO_URI = "https://github.com/VyxorDev/appsec-skills-suite"
 
 SEVERITY_TO_SECURITY_SCORE: dict[str, str] = {
@@ -50,7 +50,85 @@ def _fingerprint(rule_id: str, uri: str, line_start: int | None, symbol: str | N
     return hashlib.sha256(basis.encode("utf-8")).hexdigest()[:32]
 
 
-def build_sarif(findings: list[dict[str, Any]], category: str = "appsec-skills-suite") -> dict[str, Any]:
+def _normalize_severity(raw: Any) -> str:
+    val = str(raw or "medium").lower().strip()
+    return val if val in SEVERITY_TO_LEVEL else "medium"
+
+
+def to_schema_findings(
+    records: list[dict[str, Any]],
+    repo_name: str,
+    skill_source: str = "scan-rules",
+    default_category: str = "security-finding",
+) -> list[dict[str, Any]]:
+    """Convert raw engine findings (mcp_audit, audit_agent_configs, audit_nhi, ast_taint, etc.) into schema-valid records."""
+    out: list[dict[str, Any]] = []
+    for idx, raw in enumerate(records, start=1):
+        if not isinstance(raw, dict):
+            continue
+        # Already schema-shaped?
+        if {"schema_version", "id", "target", "evidence", "chain_links", "scrubbed"} <= set(raw.keys()):
+            out.append(raw)
+            continue
+        rule_id = str(raw.get("rule_id") or raw.get("id") or f"FIND-{idx:04d}")
+        title = str(raw.get("title") or rule_id)
+        sev = _normalize_severity(raw.get("severity"))
+        file_val = str(raw.get("file") or raw.get("source") or "").replace("\\", "/")
+        line_raw = raw.get("line") or raw.get("sink_line") or raw.get("line_start")
+        line_int = line_raw if isinstance(line_raw, int) and not isinstance(line_raw, bool) and line_raw >= 1 else None
+        symbol = raw.get("symbol") or raw.get("subject") or raw.get("scope")
+        symbol_str = str(symbol) if symbol is not None and str(symbol).strip() else None
+        summary = str(raw.get("detail") or raw.get("description") or title)
+        rec: dict[str, Any] = {
+            "schema_version": "0.3.0",
+            "id": f"{rule_id}-{idx:04d}",
+            "title": title,
+            "skill_source": skill_source,
+            "category": str(raw.get("category") or rule_id.lower() or default_category),
+            "severity": sev,
+            "confidence": str(raw.get("confidence", "high")) if str(raw.get("confidence", "high")) in ("low", "medium", "high") else "high",
+            "status": "lead",
+            "target": {
+                "repo": repo_name or "target-repo",
+                "commit": "",
+                "file": file_val,
+                "line_start": line_int,
+                "line_end": line_int,
+                "symbol": symbol_str,
+            },
+            "evidence": {
+                "summary": summary,
+                "repro_command": None,
+                "observed_output": None,
+                "patch_reference": None,
+            },
+            "chain_links": [],
+            "scrubbed": False,
+        }
+        if raw.get("cwe"):
+            rec["cwe"] = str(raw["cwe"])
+        if raw.get("owasp"):
+            rec["owasp"] = str(raw["owasp"])
+        if raw.get("owasp_agentic"):
+            rec["owasp_agentic"] = str(raw["owasp_agentic"])
+        if raw.get("nist_ai_ssdf"):
+            rec["nist_ai_ssdf"] = str(raw["nist_ai_ssdf"])
+        if raw.get("nhi_id"):
+            rec["nhi_id"] = str(raw["nhi_id"])
+        if raw.get("reachability") in ("reachable", "dev-only", "unused", "unknown"):
+            rec["reachability"] = raw["reachability"]
+        if raw.get("remediation"):
+            rec["remediation"] = str(raw["remediation"])
+        out.append(rec)
+    return out
+
+
+def build_sarif(
+    findings: list[dict[str, Any]],
+    category: str = "appsec-skills-suite",
+    framework: str = "none",
+    framework_posture: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     rules_by_id: dict[str, dict[str, Any]] = {}
     rule_max_score: dict[str, float] = {}
     results: list[dict[str, Any]] = []
@@ -66,6 +144,7 @@ def build_sarif(findings: list[dict[str, Any]], category: str = "appsec-skills-s
 
         cwe = rec.get("cwe") or rec.get("evidence", {}).get("cwe") or ""
         owasp_ag = rec.get("owasp_agentic") or rec.get("evidence", {}).get("owasp_agentic") or ""
+        nist_ssdf = rec.get("nist_ai_ssdf") or rec.get("evidence", {}).get("nist_ai_ssdf") or ""
         remediation = rec.get("remediation") or rec.get("evidence", {}).get("summary", "")
 
         if rule_id not in rules_by_id:
@@ -74,6 +153,9 @@ def build_sarif(findings: list[dict[str, Any]], category: str = "appsec-skills-s
                 tags.append(f"external/cwe/{cwe.lower()}")
             if isinstance(owasp_ag, str) and owasp_ag.upper().startswith("ASI"):
                 tags.append(f"owasp/agentic/{owasp_ag.upper()}")
+            if isinstance(nist_ssdf, str) and nist_ssdf.strip():
+                for ctrl in [c.strip() for c in nist_ssdf.split(",") if c.strip()]:
+                    tags.append(f"nist/ai-ssdf/{ctrl.upper()}")
             rules_by_id[rule_id] = {
                 "id": rule_id,
                 "shortDescription": {"text": f"{skill_source}: {category_tag}"},
@@ -84,9 +166,20 @@ def build_sarif(findings: list[dict[str, Any]], category: str = "appsec-skills-s
                 },
             }
             rule_max_score[rule_id] = score_val
-        elif score_val > rule_max_score[rule_id]:
-            rules_by_id[rule_id]["properties"]["security-severity"] = score_str
-            rule_max_score[rule_id] = score_val
+        else:
+            existing_tags = rules_by_id[rule_id]["properties"]["tags"]
+            if isinstance(owasp_ag, str) and owasp_ag.upper().startswith("ASI"):
+                t = f"owasp/agentic/{owasp_ag.upper()}"
+                if t not in existing_tags:
+                    existing_tags.append(t)
+            if isinstance(nist_ssdf, str) and nist_ssdf.strip():
+                for ctrl in [c.strip() for c in nist_ssdf.split(",") if c.strip()]:
+                    t = f"nist/ai-ssdf/{ctrl.upper()}"
+                    if t not in existing_tags:
+                        existing_tags.append(t)
+            if score_val > rule_max_score[rule_id]:
+                rules_by_id[rule_id]["properties"]["security-severity"] = score_str
+                rule_max_score[rule_id] = score_val
 
         target = rec["target"]
         evidence = rec["evidence"]
@@ -127,23 +220,27 @@ def build_sarif(findings: list[dict[str, Any]], category: str = "appsec-skills-s
         }
         results.append(result_obj)
 
+    run_obj: dict[str, Any] = {
+        "automationDetails": {"id": f"{norm_category}/"},
+        "tool": {
+            "driver": {
+                "name": TOOL_NAME,
+                "version": TOOL_VERSION,
+                "informationUri": TOOL_INFO_URI,
+                "rules": [rules_by_id[k] for k in sorted(rules_by_id)],
+            }
+        },
+        "results": results,
+    }
+    if framework_posture is not None:
+        run_obj["properties"] = {"framework_posture": framework_posture}
+    elif framework and framework != "none":
+        run_obj["properties"] = {"framework": framework}
+
     return {
         "version": "2.1.0",
         "$schema": SARIF_SCHEMA_URI,
-        "runs": [
-            {
-                "automationDetails": {"id": f"{norm_category}/"},
-                "tool": {
-                    "driver": {
-                        "name": TOOL_NAME,
-                        "version": TOOL_VERSION,
-                        "informationUri": TOOL_INFO_URI,
-                        "rules": [rules_by_id[k] for k in sorted(rules_by_id)],
-                    }
-                },
-                "results": results,
-            }
-        ],
+        "runs": [run_obj],
     }
 
 
@@ -154,6 +251,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input", required=True, help="Input finding JSON file (object or array).")
     parser.add_argument("--output", required=True, help="Output SARIF 2.1.0 file path.")
     parser.add_argument("--category", default="appsec-skills-suite", help="SARIF automationDetails.id category (default: appsec-skills-suite).")
+    parser.add_argument(
+        "--framework",
+        default="none",
+        choices=("none", "owasp-agentic-2026", "nist-ai-ssdf", "all"),
+        help="Optional compliance framework tag/posture enrichment.",
+    )
     args = parser.parse_args(argv)
 
     input_path = Path(args.input)
@@ -187,7 +290,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {err}", file=sys.stderr)
         return 1
 
-    sarif = build_sarif(records, category=args.category)
+    posture_obj: dict[str, Any] | None = None
+    if args.framework != "none":
+        try:
+            from map_frameworks import map_findings_to_frameworks  # noqa: E402
+
+            posture_obj = map_findings_to_frameworks(records, framework=args.framework)
+        except ImportError:
+            posture_obj = None
+
+    sarif = build_sarif(records, category=args.category, framework=args.framework, framework_posture=posture_obj)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(sarif, indent=2) + "\n", encoding="utf-8")
     rule_count = len(sarif["runs"][0]["tool"]["driver"]["rules"])

@@ -130,6 +130,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", required=True, help="Target repository directory.")
     parser.add_argument("--out", help="Optional output JSON report path.")
     parser.add_argument("--min-score", type=int, default=0, help="Exit 2 if score < min-score (default: 0).")
+    parser.add_argument(
+        "--framework",
+        default="none",
+        choices=("none", "owasp-agentic-2026", "nist-ai-ssdf", "all"),
+        help="Optional agentic/AI SSDF posture matrix enrichment.",
+    )
     args = parser.parse_args(argv)
 
     repo = Path(args.repo).resolve()
@@ -138,6 +144,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     report = audit_posture(repo)
+    if args.framework != "none":
+        script_dir = str(Path(__file__).resolve().parent)
+        if script_dir not in sys.path:
+            sys.path.insert(0, script_dir)
+        from map_frameworks import build_repo_posture_matrix  # noqa: E402
+
+        fw_posture, _ = build_repo_posture_matrix(repo, framework=args.framework)
+        report["agentic_posture"] = {k: v for k, v in fw_posture.items() if k != "findings"}
     if args.out:
         out_path = Path(args.out).resolve()
         out_path.parent.mkdir(parents=True, exist_ok=True)

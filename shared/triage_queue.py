@@ -127,6 +127,17 @@ def cmd_init(args: argparse.Namespace) -> int:
         print("ERROR: --cards must be a JSON array or object with 'candidates' array.", file=sys.stderr)
         return 1
 
+    reach_map: dict[str, dict[str, Any]] = {}
+    if getattr(args, "reachability_json", None):
+        rpath = Path(args.reachability_json).resolve()
+        if not rpath.is_file():
+            print(f"ERROR: reachability JSON not found: {rpath}", file=sys.stderr)
+            return 1
+        rdata = json.loads(rpath.read_text(encoding="utf-8-sig"))
+        for dep in rdata.get("dependencies", []) if isinstance(rdata, dict) else []:
+            if isinstance(dep, dict) and dep.get("name"):
+                reach_map[str(dep["name"]).lower().replace("_", "-")] = dep
+
     queue: list[dict[str, Any]] = []
     for idx, item in enumerate(items, start=1):
         card = dict(item)
@@ -135,6 +146,15 @@ def cmd_init(args: argparse.Namespace) -> int:
         card["verdict"] = None
         card["reason"] = None
         card["cited_line"] = None
+        pkg = card.get("package")
+        if pkg and reach_map:
+            dep_info = reach_map.get(str(pkg).lower().replace("_", "-"))
+            if dep_info:
+                cls = str(dep_info.get("classification", "unknown"))
+                card["reachability"] = cls
+                qs = list(card.get("triage_questions") or [])
+                qs.append(f"Static reachability classified '{pkg}' as '{cls}' (VEX: {dep_info.get('vex_state')}).")
+                card["triage_questions"] = qs
         queue.append(card)
 
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -165,6 +185,7 @@ def cmd_next(args: argparse.Namespace) -> int:
                 "line_start": card.get("line_start"),
                 "line_end": card.get("line_end"),
                 "symbol": card.get("symbol"),
+                "reachability": card.get("reachability"),
                 "snippet": card.get("snippet", ""),
                 "triage_questions": card.get("triage_questions", []),
                 "allowed_verdicts": list(ALLOWED_VERDICTS),
@@ -301,22 +322,24 @@ def cmd_export(args: argparse.Namespace) -> int:
                 "observed_output": None,
                 "patch_reference": None,
             }
-            findings.append(
-                {
-                    "schema_version": "0.1.0",
-                    "id": fid,
-                    "title": f"[{card.get('rule_id', 'TRIAGE')}] {card.get('title', card['card_id'])}",
-                    "skill_source": "scan-rules",
-                    "category": str(card.get("category", "triage-lead")),
-                    "severity": card.get("severity") if card.get("severity") in ALLOWED_SEVERITIES else "medium",
-                    "confidence": "medium" if verdict == "CONFIRMED_LEAD" else "low",
-                    "status": "lead",
-                    "target": target_obj,
-                    "evidence": ev_obj,
-                    "chain_links": [],
-                    "scrubbed": False,
-                }
-            )
+            finding_rec = {
+                "schema_version": "0.1.0",
+                "id": fid,
+                "title": f"[{card.get('rule_id', 'TRIAGE')}] {card.get('title', card['card_id'])}",
+                "skill_source": "scan-rules",
+                "category": str(card.get("category", "triage-lead")),
+                "severity": card.get("severity") if card.get("severity") in ALLOWED_SEVERITIES else "medium",
+                "confidence": "medium" if verdict == "CONFIRMED_LEAD" else "low",
+                "status": "lead",
+                "target": target_obj,
+                "evidence": ev_obj,
+                "chain_links": [],
+                "scrubbed": False,
+            }
+            if card.get("reachability") in ("reachable", "dev-only", "unused", "unknown"):
+                finding_rec["schema_version"] = "0.3.0"
+                finding_rec["reachability"] = card["reachability"]
+            findings.append(finding_rec)
             primitives.append(
                 {
                     "id": fid,
@@ -362,6 +385,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_init = sub.add_parser("init", help="Initialize triage queue and audit-state.json.")
     p_init.add_argument("--cards", required=True, help="Candidates or triage-cards JSON file.")
     p_init.add_argument("--state-dir", required=True, help="Directory holding queue and state files.")
+    p_init.add_argument("--reachability-json", help="Optional dep_reachability.py output JSON to annotate DEP-* cards.")
     p_init.set_defaults(func=cmd_init)
 
     p_next = sub.add_parser("next", help="Return exactly one pending card as JSON.")
