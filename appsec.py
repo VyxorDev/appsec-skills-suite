@@ -360,7 +360,7 @@ jobs:
           sarif-output: appsec-results.sarif
           pr-comments-output: pr-comments.json
       - if: always()
-        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{{{ steps.appsec.outputs.sarif-path }}}}
 """

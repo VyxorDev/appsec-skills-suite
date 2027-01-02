@@ -170,7 +170,7 @@ jobs:
           sarif-output: appsec-results.sarif
           pr-comments-output: pr-comments.json # optional inline review comment JSON
       - if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: ${{ steps.appsec.outputs.sarif-path }}
 ```
