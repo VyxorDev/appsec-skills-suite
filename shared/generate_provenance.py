@@ -122,11 +122,28 @@ def build_vex(
             if not isinstance(dep, dict):
                 continue
             cls = str(dep.get("classification", ""))
-            if cls not in ("unused", "dev-only"):
-                continue
             eco = str(dep.get("ecosystem", ""))
             pkg = str(dep.get("name", "unknown"))
             purl = str(dep.get("purl") or f"pkg:{eco}/{pkg}")
+            advs = dep.get("advisories")
+            if isinstance(advs, list) and advs:
+                for adv in advs:
+                    if not isinstance(adv, dict) or not adv.get("id"):
+                        continue
+                    if cls == "reachable":
+                        adv_analysis: dict[str, Any] = {
+                            "state": "in_triage",
+                            "detail": f"Reachable dependency '{pkg}' matches advisory {adv['id']}. {adv.get('summary', '')}".strip(),
+                        }
+                    else:
+                        adv_analysis = {
+                            "state": "not_affected",
+                            "justification": "code_not_present" if cls == "unused" else "code_not_reachable",
+                            "detail": f"Dependency '{pkg}' matches {adv['id']} but is classified '{cls}'.",
+                        }
+                    vulns.append({"id": str(adv["id"]), "analysis": adv_analysis, "affects": [{"ref": purl}]})
+            if cls not in ("unused", "dev-only"):
+                continue
             has_dyn = bool(dyn_map.get(eco, False))
             if cls == "unused":
                 if has_dyn:

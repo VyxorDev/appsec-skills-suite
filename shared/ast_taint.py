@@ -1059,7 +1059,13 @@ def scan_repo_taint(
         "schema_version": SCHEMA_VERSION,
         "mode": "inter",
         "repo": repo.name,
-        "files_scanned": len(parsed_modules) + cross_lang_files["js_ts"] + cross_lang_files["go"],
+        "files_scanned": (
+            len(parsed_modules)
+            + cross_lang_files["js_ts"]
+            + cross_lang_files["go"]
+            + cross_lang_files["rust"]
+            + cross_lang_files["java"]
+        ),
         "functions_indexed": len(fn_by_key),
         "max_depth": max_depth,
         "iterations_used": iterations_used,
@@ -1070,11 +1076,193 @@ def scan_repo_taint(
             "python": len(parsed_modules),
             "js_ts": cross_lang_files["js_ts"],
             "go": cross_lang_files["go"],
+            "rust": cross_lang_files["rust"],
+            "java": cross_lang_files["java"],
         },
         "call_graph_edges": cross_lang_edges,
         "finding_count": len(findings),
         "findings": findings,
     }
+
+
+def _strip_c_comments(text: str, rel: str) -> str:
+    script_dir = Path(__file__).resolve().parent
+    if str(script_dir) not in sys.path:
+        sys.path.insert(0, str(script_dir))
+    try:
+        from comment_stripper import strip_comments_preserve_lines  # noqa: E402
+
+        return strip_comments_preserve_lines(text, rel)
+    except ImportError:
+        return text
+
+
+def _find_matching_brace(text: str, open_idx: int) -> int:
+    """Return index of matching '}' for '{' at open_idx, ignoring quoted strings."""
+    depth = 0
+    in_str: str | None = None
+    escaped = False
+    n = len(text)
+    i = open_idx
+    while i < n:
+        ch = text[i]
+        if escaped:
+            escaped = False
+            i += 1
+            continue
+        if in_str is not None:
+            if ch == "\\" and in_str != "`":
+                escaped = True
+            elif ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in ('"', "'", "`"):
+            in_str = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _extract_balanced_call_args(text: str, open_paren_idx: int) -> tuple[str, int]:
+    """Return (args_inside_parens, close_paren_idx) handling multiline nested calls and strings."""
+    depth = 0
+    in_str: str | None = None
+    escaped = False
+    n = len(text)
+    i = open_paren_idx
+    while i < n:
+        ch = text[i]
+        if escaped:
+            escaped = False
+            i += 1
+            continue
+        if in_str is not None:
+            if ch == "\\" and in_str != "`":
+                escaped = True
+            elif ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in ('"', "'", "`"):
+            in_str = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_paren_idx + 1 : i], i
+        i += 1
+    return text[open_paren_idx + 1 :], n - 1
+
+
+def _split_top_level_args(args_str: str) -> list[str]:
+    """Split comma-separated call arguments at paren/bracket depth 0."""
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    in_str: str | None = None
+    escaped = False
+    for ch in args_str:
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            continue
+        if in_str is not None:
+            buf.append(ch)
+            if ch == "\\" and in_str != "`":
+                escaped = True
+            elif ch == in_str:
+                in_str = None
+            continue
+        if ch in ('"', "'", "`"):
+            in_str = ch
+            buf.append(ch)
+        elif ch in "([{":
+            depth += 1
+            buf.append(ch)
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            parts.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _mask_span_preserve_newlines(chars: list[str], start: int, end: int) -> None:
+    for i in range(start, end):
+        if chars[i] != "\n":
+            chars[i] = " "
+
+
+_JS_FN_HEADER_RE = re.compile(
+    r"""(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*([A-Za-z_$][\w$]*)?\s*\([^)]*\)\s*\{"""
+    r"""|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{"""
+    r"""|(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{"""
+)
+_GO_FN_HEADER_RE = re.compile(r"\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)?\s*\([^)]*\)(?:\s*(?:\([^)]*\)|[^{;\n]+))?\s*\{")
+_RS_FN_HEADER_RE = re.compile(r"\b(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\([^)]*\)(?:\s*->\s*[^{;]+)?\s*\{")
+_JAVA_FN_HEADER_RE = re.compile(
+    r"\b(?:public|private|protected)\s+(?:static\s+|final\s+|synchronized\s+)*[A-Za-z0-9_<>,\[\]\s]+\s+([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:throws\s+[^{]+)?\{"
+)
+
+
+def _extract_scoped_bodies(text: str, lang: str) -> list[tuple[str, int, str]]:
+    """Extract (scope_name, start_offset, body_text) with nested function bodies masked out so taint never leaks."""
+    if lang == "js_ts":
+        hdr_re = _JS_FN_HEADER_RE
+    elif lang == "go":
+        hdr_re = _GO_FN_HEADER_RE
+    elif lang == "rust":
+        hdr_re = _RS_FN_HEADER_RE
+    elif lang == "java":
+        hdr_re = _JAVA_FN_HEADER_RE
+    else:
+        return [("<module>", 0, text)]
+
+    spans: list[tuple[str, int, int]] = []
+    for m in hdr_re.finditer(text):
+        open_brace = m.end() - 1
+        close_brace = _find_matching_brace(text, open_brace)
+        if close_brace <= open_brace:
+            continue
+        name = ""
+        for grp in m.groups():
+            if grp:
+                name = grp
+                break
+        if not name:
+            name = "<anonymous>"
+        spans.append((name, open_brace + 1, close_brace))
+
+    # Build scopes with nested child function spans masked out
+    scopes: list[tuple[str, int, str]] = []
+    for i, (name, s_start, s_end) in enumerate(spans):
+        chars = list(text[s_start:s_end])
+        for j, (_, c_start, c_end) in enumerate(spans):
+            if i != j and c_start >= s_start and c_end <= s_end:
+                _mask_span_preserve_newlines(chars, c_start - s_start, c_end - s_start)
+        scopes.append((name, s_start, "".join(chars)))
+
+    # Module-level scope with all function bodies masked out
+    mod_chars = list(text)
+    for _, s_start, s_end in spans:
+        _mask_span_preserve_newlines(mod_chars, s_start, s_end)
+    mod_text = "".join(mod_chars)
+    if mod_text.strip():
+        scopes.append(("<module>", 0, mod_text))
+    return scopes
 
 
 _JS_FN_DEF_RE = re.compile(
@@ -1086,6 +1274,21 @@ _JS_IMPORT_SYM_RE = re.compile(
     r"""|(?:const|let|var)\s*\{([^}]+)\}\s*=\s*require\(\s*["']([^"']+)["']\s*\)"""
 )
 _JS_SOURCE_RE = re.compile(r"\b(?:req\.(?:query|body|params|headers|cookies|vhost|url|originalUrl)|request\.(?:json|text)|process\.env)\b")
+_JS_SANITIZER_PATTERNS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
+    (re.compile(r"\bDOMPurify\.sanitize\s*\("), frozenset({"html"})),
+    (re.compile(r"\bencodeURI(?:Component)?\s*\("), frozenset({"url", "html"})),
+    (re.compile(r"\bpath\.basename\s*\("), frozenset({"path"})),
+)
+# (rule_id, severity, cwe, sink_tag, call_open_re, arg_index, title)
+_JS_CALL_SINKS: tuple[tuple[str, str, str, str, re.Pattern[str], int, str], ...] = (
+    ("TAINT-JS-CMD-001", "high", "CWE-78", "cmd", re.compile(r"\b(?:exec|execSync|spawn|spawnSync)\s*\("), 0, "Command injection via tainted argument"),
+    ("TAINT-JS-EVAL-001", "high", "CWE-94", "code", re.compile(r"\b(?:eval|Function)\s*\("), 0, "Code execution via tainted input"),
+    ("TAINT-JS-SQL-001", "high", "CWE-89", "sql", re.compile(r"\.query\s*\("), 0, "Potential SQL injection via tainted query"),
+    ("TAINT-JS-REDIR-001", "medium", "CWE-601", "url", re.compile(r"\bres\.redirect\s*\("), -1, "Open redirect via tainted res.redirect destination"),
+    ("TAINT-JS-PATH-001", "high", "CWE-22", "path", re.compile(r"\b(?:fs\.readFile(?:Sync)?|res\.sendFile)\s*\("), 0, "Path traversal via tainted file path"),
+)
+_JS_INNERHTML_RE = re.compile(r"\binnerHTML\s*=\s*([^;\n]+)")
+
 _JS_SINK_RES: tuple[tuple[str, str, str, re.Pattern[str], str], ...] = (
     ("TAINT-JS-CMD-001", "high", "CWE-78", re.compile(r"\b(?:exec|execSync|spawn|spawnSync)\s*\(\s*([^,\n)]+)"), "Command injection via tainted argument"),
     ("TAINT-JS-EVAL-001", "high", "CWE-94", re.compile(r"\b(?:eval|Function)\s*\(\s*([^,\n)]+)"), "Code execution via tainted input"),
@@ -1094,8 +1297,19 @@ _JS_SINK_RES: tuple[tuple[str, str, str, re.Pattern[str], str], ...] = (
     ("TAINT-JS-REDIR-001", "medium", "CWE-601", re.compile(r"\bres\.redirect\s*\(\s*([^,\n)]+)"), "Open redirect via tainted res.redirect destination"),
     ("TAINT-JS-PATH-001", "high", "CWE-22", re.compile(r"\b(?:fs\.readFile(?:Sync)?|res\.sendFile)\s*\(\s*([^,\n)]+)"), "Path traversal via tainted file path"),
 )
+
 _GO_FN_DEF_RE = re.compile(r"^func\s+(?:\([^)]+\)\s+)?([A-Za-z_]\w*)\s*\(([^)]*)\)", re.MULTILINE)
 _GO_SOURCE_RE = re.compile(r"\b(?:r\.URL\.Query\(\)|r\.FormValue\(|r\.Header\.Get\(|r\.PathValue\(|chi\.URLParam\(|r\.URL\.Path\b|os\.Args|os\.Getenv\()")
+_GO_SANITIZER_PATTERNS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
+    (re.compile(r"\bfilepath\.(?:Clean|Base)\s*\("), frozenset({"path"})),
+    (re.compile(r"\bfilepath\.Rel\s*\("), frozenset({"path"})),
+)
+_GO_CALL_SINKS: tuple[tuple[str, str, str, str, re.Pattern[str], int, str], ...] = (
+    ("TAINT-GO-CMD-001", "high", "CWE-78", "cmd", re.compile(r"\bexec\.Command(?:Context)?\s*\("), -1, "Command injection via tainted exec.Command"),
+    ("TAINT-GO-SQL-001", "high", "CWE-89", "sql", re.compile(r"\.(?:Query|Exec)(?:Context)?\s*\("), 0, "Potential SQL injection via tainted query"),
+    ("TAINT-GO-REDIR-001", "medium", "CWE-601", "url", re.compile(r"\bhttp\.Redirect\s*\("), 2, "Open redirect via tainted http.Redirect URL"),
+    ("TAINT-GO-PATH-001", "high", "CWE-22", "path", re.compile(r"\bos\.Open(?:File)?\s*\("), 0, "Path traversal via tainted os.Open path"),
+)
 _GO_SINK_RES: tuple[tuple[str, str, str, re.Pattern[str], str], ...] = (
     ("TAINT-GO-CMD-001", "high", "CWE-78", re.compile(r"\bexec\.Command(?:Context)?\s*\(\s*([^)\n]+)"), "Command injection via tainted exec.Command"),
     ("TAINT-GO-SQL-001", "high", "CWE-89", re.compile(r"\.(?:Query|Exec)(?:Context)?\s*\(\s*([^)\n]+)"), "Potential SQL injection via tainted query"),
@@ -1103,6 +1317,223 @@ _GO_SINK_RES: tuple[tuple[str, str, str, re.Pattern[str], str], ...] = (
     ("TAINT-GO-PATH-001", "high", "CWE-22", re.compile(r"\bos\.Open(?:File)?\s*\(\s*([^,\n)]+)"), "Path traversal via tainted os.Open path"),
 )
 _CALL_ARG_RE = re.compile(r"\b([A-Za-z_$][\w$]*)\s*\(([^)\n]*)\)")
+
+_RS_SOURCE_RE = re.compile(
+    r"\b(?:std::env::args|env::args|std::env::var|env::var|axum::extract::(?:Query|Path|Form|Json)|actix_web::web::(?:Query|Path|Form|Json)|web::(?:Query|Path|Form|Json)|\.match_info\(\))"
+)
+_RS_SANITIZER_PATTERNS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
+    (re.compile(r"\.canonicalize\s*\("), frozenset({"path"})),
+    (re.compile(r"\.file_name\s*\("), frozenset({"path"})),
+)
+_RS_CALL_SINKS: tuple[tuple[str, str, str, str, re.Pattern[str], int, str], ...] = (
+    ("TAINT-RS-CMD-001", "high", "CWE-78", "cmd", re.compile(r"\b(?:std::process::)?Command::new\s*\("), 0, "Command injection via tainted Command::new"),
+    ("TAINT-RS-PATH-001", "high", "CWE-22", "path", re.compile(r"\b(?:std::)?fs::(?:File::open|read_to_string|read)\s*\("), 0, "Path traversal via tainted filesystem path"),
+    ("TAINT-RS-SQL-001", "high", "CWE-89", "sql", re.compile(r"\bsqlx::query\s*\("), 0, "Potential SQL injection via tainted sqlx query"),
+)
+
+_JAVA_SOURCE_RE = re.compile(
+    r"\b(?:request|req|httpReq)\.(?:getParameter|getHeader|getQueryString|getParameterValues|getRequestURI)\s*\("
+    r"|@(?:RequestParam|PathVariable|RequestHeader)\b"
+)
+_JAVA_SANITIZER_PATTERNS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
+    (re.compile(r"\bFilenameUtils\.getName\s*\("), frozenset({"path"})),
+    (re.compile(r"\bURLEncoder\.encode\s*\("), frozenset({"url", "html"})),
+    (re.compile(r"\bStringEscapeUtils\.escapeHtml4\s*\("), frozenset({"html"})),
+)
+_JAVA_CALL_SINKS: tuple[tuple[str, str, str, str, re.Pattern[str], int, str], ...] = (
+    ("TAINT-JAVA-CMD-001", "critical", "CWE-78", "cmd", re.compile(r"\bRuntime\.getRuntime\s*\(\s*\)\s*\.exec\s*\(|\bRuntime\.exec\s*\(|\bnew\s+ProcessBuilder\s*\("), -1, "Command injection via tainted Runtime.exec/ProcessBuilder"),
+    ("TAINT-JAVA-SQL-001", "high", "CWE-89", "sql", re.compile(r"\.(?:executeQuery|executeUpdate|execute)\s*\("), 0, "Potential SQL injection via tainted JDBC query"),
+    ("TAINT-JAVA-PATH-001", "high", "CWE-22", "path", re.compile(r"\b(?:new\s+File|Paths\.get|Files\.readAllBytes|Files\.readString)\s*\("), -1, "Path traversal via tainted Java file path"),
+    ("TAINT-JAVA-REDIR-001", "medium", "CWE-601", "url", re.compile(r"\.sendRedirect\s*\("), 0, "Open redirect via tainted sendRedirect URL"),
+)
+
+
+def _inline_sanitized_tags(expr: str, patterns: tuple[tuple[re.Pattern[str], frozenset[str]], ...]) -> frozenset[str]:
+    tags: set[str] = set()
+    for pat, stags in patterns:
+        if pat.search(expr):
+            tags.update(stags)
+    return frozenset(tags)
+
+
+def _select_sink_arg(args_str: str, arg_index: int) -> str:
+    parts = _split_top_level_args(args_str)
+    if not parts:
+        return args_str
+    if arg_index == -1:
+        # res.redirect(code, url) -> pick last arg if multiple; exec.Command -> join all
+        return parts[-1] if len(parts) >= 2 else parts[0]
+    if 0 <= arg_index < len(parts):
+        return parts[arg_index]
+    return args_str
+
+
+def _expr_has_unsanitized_taint(
+    expr: str,
+    sink_tag: str,
+    source_re: re.Pattern[str],
+    san_patterns: tuple[tuple[re.Pattern[str], frozenset[str]], ...],
+    tainted_vars: dict[str, tuple[int, frozenset[str]]],
+    call_line: int,
+) -> int | None:
+    """Return source line if expr flows tainted data unsanitized for sink_tag, else None."""
+    inline_san = _inline_sanitized_tags(expr, san_patterns)
+    if sink_tag in inline_san or "all" in inline_san:
+        return None
+    if source_re.search(expr):
+        return call_line
+    for vname, (vline, vsan) in tainted_vars.items():
+        if sink_tag in vsan or "all" in vsan:
+            continue
+        if re.search(rf"\b{re.escape(vname)}\b", expr):
+            return vline
+    return None
+
+
+def _scan_scoped_pattern_taint(
+    rel: str,
+    raw_text: str,
+    lang: str,
+    source_re: re.Pattern[str],
+    san_patterns: tuple[tuple[re.Pattern[str], frozenset[str]], ...],
+    call_sinks: tuple[tuple[str, str, str, str, re.Pattern[str], int, str], ...],
+    assign_re: re.Pattern[str],
+    *,
+    extra_innerhtml: bool = False,
+    go_rel_guard: bool = False,
+    rs_starts_with_guard: bool = False,
+) -> list[dict[str, Any]]:
+    """Function-scoped, sanitizer-aware, multiline taint scanner for JS/TS, Go, Rust, and Java."""
+    stripped_text = _strip_c_comments(raw_text, rel)
+    findings: list[dict[str, Any]] = []
+    seen: set[tuple[str, int, str]] = set()
+
+    for scope_name, scope_offset, body in _extract_scoped_bodies(stripped_text, lang):
+        # Fresh per-function taint table so siblings never leak!
+        tainted_vars: dict[str, tuple[int, frozenset[str]]] = {}
+        rel_guarded_vars: set[str] = set()
+
+        # Pre-check Java annotations on method header for Spring controllers
+        if lang == "java" and scope_name != "<module>":
+            line_start = stripped_text.count("\n", 0, scope_offset) + 1
+            header_slice = stripped_text[max(0, scope_offset - 220) : scope_offset]
+            for pm in re.finditer(r"@(?:RequestParam|PathVariable|RequestHeader)(?:\([^)]*\))?\s+[A-Za-z0-9_<>,\[\]]+\s+([A-Za-z_]\w*)", header_slice):
+                tainted_vars[pm.group(1)] = (line_start, frozenset())
+
+        # Walk assignments in textual order (supports multiline right-hand sides ending at ; or \n)
+        for am in assign_re.finditer(body):
+            vname = am.group(1)
+            rhs = am.group(2)
+            abs_pos = scope_offset + am.start()
+            assign_line = stripped_text.count("\n", 0, abs_pos) + 1
+            san_tags = _inline_sanitized_tags(rhs, san_patterns)
+            if source_re.search(rhs):
+                tainted_vars[vname] = (assign_line, san_tags)
+                continue
+            # Propagation from an already-tainted variable in this same function
+            propagated: tuple[int, frozenset[str]] | None = None
+            for prev_name, (prev_line, prev_san) in tainted_vars.items():
+                if prev_name != vname and re.search(rf"\b{re.escape(prev_name)}\b", rhs):
+                    propagated = (prev_line, prev_san | san_tags)
+                    break
+            if propagated is not None:
+                tainted_vars[vname] = propagated
+            elif vname in tainted_vars and san_tags:
+                old_line, old_san = tainted_vars[vname]
+                tainted_vars[vname] = (old_line, old_san | san_tags)
+
+        # Go guard: filepath.Rel(base, p) in this scope marks referenced vars path-safe
+        if go_rel_guard:
+            for gm in re.finditer(r"\bfilepath\.Rel\s*\(", body):
+                gargs, _ = _extract_balanced_call_args(body, gm.end() - 1)
+                for vname in list(tainted_vars.keys()):
+                    if re.search(rf"\b{re.escape(vname)}\b", gargs):
+                        rel_guarded_vars.add(vname)
+        if rs_starts_with_guard:
+            if ".canonicalize(" in body and ".starts_with(" in body:
+                for vname in list(tainted_vars.keys()):
+                    rel_guarded_vars.add(vname)
+
+        # Check all call sinks (including multiline calls!)
+        for rule_id, sev, cwe, sink_tag, call_re, arg_idx, title in call_sinks:
+            for sm in call_re.finditer(body):
+                open_paren = sm.end() - 1
+                raw_args, _ = _extract_balanced_call_args(body, open_paren)
+                sink_line = stripped_text.count("\n", 0, scope_offset + sm.start()) + 1
+                if lang == "go" and rule_id == "TAINT-GO-CMD-001":
+                    target_arg = raw_args
+                elif lang == "java" and rule_id == "TAINT-JAVA-CMD-001":
+                    target_arg = raw_args
+                else:
+                    target_arg = _select_sink_arg(raw_args, arg_idx)
+
+                # If Go filepath.Rel guarded the var specifically for path sink
+                local_env = tainted_vars
+                if sink_tag == "path" and rel_guarded_vars:
+                    local_env = {
+                        k: (v[0], v[1] | frozenset({"path"}) if k in rel_guarded_vars else v[1])
+                        for k, v in tainted_vars.items()
+                    }
+                # Only treat taint assignment as valid if it appears at or before sink_line (within same scope)
+                eligible_env = {k: v for k, v in local_env.items() if v[0] <= sink_line}
+
+                src_line = _expr_has_unsanitized_taint(
+                    target_arg, sink_tag, source_re, san_patterns, eligible_env, sink_line
+                )
+                if src_line is None:
+                    continue
+                dedup_key = (rule_id, sink_line, rel)
+                if dedup_key in seen:
+                    continue
+                seen.add(dedup_key)
+                findings.append(
+                    {
+                        "rule_id": rule_id,
+                        "severity": sev,
+                        "cwe": cwe,
+                        "title": f"{title} ({rel}:{sink_line})",
+                        "file": rel,
+                        "line": src_line,
+                        "sink_file": rel,
+                        "sink_line": sink_line,
+                        "scope": scope_name,
+                        "source": f"{lang}:{rel}:{src_line}",
+                        "call_chain": [f"{rel}:{src_line}", f"{rel}:{sink_line}"],
+                        "language": lang,
+                    }
+                )
+
+        if extra_innerhtml:
+            for xm in _JS_INNERHTML_RE.finditer(body):
+                rhs = xm.group(1)
+                sink_line = stripped_text.count("\n", 0, scope_offset + xm.start()) + 1
+                eligible_env = {k: v for k, v in tainted_vars.items() if v[0] <= sink_line}
+                src_line = _expr_has_unsanitized_taint(
+                    rhs, "html", source_re, san_patterns, eligible_env, sink_line
+                )
+                if src_line is None:
+                    continue
+                dedup_key = ("TAINT-JS-XSS-001", sink_line, rel)
+                if dedup_key in seen:
+                    continue
+                seen.add(dedup_key)
+                findings.append(
+                    {
+                        "rule_id": "TAINT-JS-XSS-001",
+                        "severity": "medium",
+                        "cwe": "CWE-79",
+                        "title": f"Potential DOM XSS via tainted innerHTML ({rel}:{sink_line})",
+                        "file": rel,
+                        "line": src_line,
+                        "sink_file": rel,
+                        "sink_line": sink_line,
+                        "scope": scope_name,
+                        "source": f"js_ts:{rel}:{src_line}",
+                        "call_chain": [f"{rel}:{src_line}", f"{rel}:{sink_line}"],
+                        "language": "js_ts",
+                    }
+                )
+    return findings
 
 
 def _extract_param_names(raw_params: str) -> list[str]:
@@ -1146,10 +1577,12 @@ def _scan_js_go_cross_file(
     *,
     include_tests: bool = False,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]], dict[str, int]]:
-    """Lightweight repo-wide cross-file symbol/import taint index for JS/TS and Go."""
+    """Lightweight repo-wide cross-file + function-scoped taint index for JS/TS, Go, Rust, and Java."""
     js_exts = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
     files_js: dict[str, str] = {}
     files_go: dict[str, str] = {}
+    files_rs: dict[str, str] = {}
+    files_java: dict[str, str] = {}
     excluded = EXCLUDED_DIRS if include_tests else (EXCLUDED_DIRS | {"tests", "test", "__tests__"})
 
     for dirpath, dirnames, filenames in os.walk(repo, followlinks=False):
@@ -1159,7 +1592,7 @@ def _scan_js_go_cross_file(
             if full.is_symlink():
                 continue
             ext = full.suffix.lower()
-            if ext not in js_exts and ext != ".go":
+            if ext not in js_exts and ext not in {".go", ".rs", ".java"}:
                 continue
             try:
                 if full.stat().st_size > MAX_FILE_BYTES:
@@ -1173,6 +1606,10 @@ def _scan_js_go_cross_file(
             rel = full.relative_to(repo).as_posix()
             if ext == ".go":
                 files_go[rel] = text
+            elif ext == ".rs":
+                files_rs[rel] = text
+            elif ext == ".java":
+                files_java[rel] = text
             else:
                 files_js[rel] = text
 
@@ -1244,43 +1681,21 @@ def _scan_js_go_cross_file(
                         }
                     )
 
-    # 1b. Same-file JS/TS source -> var/direct -> sink tracking
-    js_assign_re = re.compile(r"(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(.+)")
+    # 1b. Same-file JS/TS function-scoped, sanitizer-aware, multiline taint tracking
+    js_assign_re = re.compile(r"(?:(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*=\s*([^;\n]+(?:\n[ \t]+[^;\n]+)*)")
     for rel, text in sorted(files_js.items()):
-        tainted_vars: dict[str, int] = {}
-        for line_idx, line in enumerate(text.splitlines(), start=1):
-            stripped = line.strip()
-            if stripped.startswith("//"):
-                continue
-            am = js_assign_re.search(stripped)
-            if am and _JS_SOURCE_RE.search(am.group(2)):
-                tainted_vars[am.group(1)] = line_idx
-            for rule_id, sev, cwe, s_re, title in _JS_SINK_RES:
-                for sm in s_re.finditer(stripped):
-                    arg_expr = sm.group(1)
-                    src_line = line_idx if _JS_SOURCE_RE.search(arg_expr) else None
-                    if src_line is None:
-                        for vname, vline in tainted_vars.items():
-                            if re.search(rf"\b{re.escape(vname)}\b", arg_expr):
-                                src_line = vline
-                                break
-                    if src_line is not None:
-                        findings.append(
-                            {
-                                "rule_id": rule_id,
-                                "severity": sev,
-                                "cwe": cwe,
-                                "title": f"{title} ({rel}:{line_idx})",
-                                "file": rel,
-                                "line": src_line,
-                                "sink_file": rel,
-                                "sink_line": line_idx,
-                                "scope": "<module>",
-                                "source": f"js_ts:{rel}:{src_line}",
-                                "call_chain": [f"{rel}:{src_line}", f"{rel}:{line_idx}"],
-                                "language": "js_ts",
-                            }
-                        )
+        findings.extend(
+            _scan_scoped_pattern_taint(
+                rel,
+                text,
+                "js_ts",
+                _JS_SOURCE_RE,
+                _JS_SANITIZER_PATTERNS,
+                _JS_CALL_SINKS,
+                js_assign_re,
+                extra_innerhtml=True,
+            )
+        )
 
     # 2. Index Go package-local functions that forward a parameter into a sink
     go_sink_fns: dict[str, list[tuple[str, int, str, str, str, int, str]]] = {}
@@ -1327,45 +1742,59 @@ def _scan_js_go_cross_file(
                         }
                     )
 
-    # 2b. Same-file Go source -> var/direct -> sink tracking
-    go_assign_re = re.compile(r"\b([A-Za-z_]\w*)\s*:?=\s*(.+)")
+    # 2b. Same-file Go function-scoped, sanitizer-aware, multiline taint tracking
+    go_assign_re = re.compile(r"\b([A-Za-z_]\w*)(?:\s*,\s*[A-Za-z_]\w*)?\s*:?=\s*([^;\n]+(?:\n[ \t]+[^;\n]+)*)")
     for rel, text in sorted(files_go.items()):
-        tainted_vars = {}
-        for line_idx, line in enumerate(text.splitlines(), start=1):
-            stripped = line.strip()
-            if stripped.startswith("//"):
-                continue
-            am = go_assign_re.search(stripped)
-            if am and _GO_SOURCE_RE.search(am.group(2)):
-                tainted_vars[am.group(1)] = line_idx
-            for rule_id, sev, cwe, s_re, title in _GO_SINK_RES:
-                for sm in s_re.finditer(stripped):
-                    arg_expr = sm.group(1)
-                    src_line = line_idx if _GO_SOURCE_RE.search(arg_expr) else None
-                    if src_line is None:
-                        for vname, vline in tainted_vars.items():
-                            if re.search(rf"\b{re.escape(vname)}\b", arg_expr):
-                                src_line = vline
-                                break
-                    if src_line is not None:
-                        findings.append(
-                            {
-                                "rule_id": rule_id,
-                                "severity": sev,
-                                "cwe": cwe,
-                                "title": f"{title} ({rel}:{line_idx})",
-                                "file": rel,
-                                "line": src_line,
-                                "sink_file": rel,
-                                "sink_line": line_idx,
-                                "scope": "<module>",
-                                "source": f"go:{rel}:{src_line}",
-                                "call_chain": [f"{rel}:{src_line}", f"{rel}:{line_idx}"],
-                                "language": "go",
-                            }
-                        )
+        findings.extend(
+            _scan_scoped_pattern_taint(
+                rel,
+                text,
+                "go",
+                _GO_SOURCE_RE,
+                _GO_SANITIZER_PATTERNS,
+                _GO_CALL_SINKS,
+                go_assign_re,
+                go_rel_guard=True,
+            )
+        )
 
-    return findings, edges[:200], {"js_ts": len(files_js), "go": len(files_go)}
+    # 3. Rust starter taint (std::env::args, env::var, axum/actix extractors -> Command::new / fs::File::open / sqlx::query)
+    rs_assign_re = re.compile(r"\blet\s+(?:mut\s+)?([A-Za-z_]\w*)(?:\s*:\s*[^=]+)?\s*=\s*([^;]+);")
+    for rel, text in sorted(files_rs.items()):
+        findings.extend(
+            _scan_scoped_pattern_taint(
+                rel,
+                text,
+                "rust",
+                _RS_SOURCE_RE,
+                _RS_SANITIZER_PATTERNS,
+                _RS_CALL_SINKS,
+                rs_assign_re,
+                rs_starts_with_guard=True,
+            )
+        )
+
+    # 4. Java starter taint (HttpServletRequest / Spring params -> Runtime.exec / executeQuery / new File / sendRedirect)
+    java_assign_re = re.compile(r"\b(?:[A-Za-z0-9_<>\[\]]+\s+)?([A-Za-z_]\w*)\s*=\s*([^;]+);")
+    for rel, text in sorted(files_java.items()):
+        findings.extend(
+            _scan_scoped_pattern_taint(
+                rel,
+                text,
+                "java",
+                _JAVA_SOURCE_RE,
+                _JAVA_SANITIZER_PATTERNS,
+                _JAVA_CALL_SINKS,
+                java_assign_re,
+            )
+        )
+
+    return findings, edges[:200], {
+        "js_ts": len(files_js),
+        "go": len(files_go),
+        "rust": len(files_rs),
+        "java": len(files_java),
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html as _html
 import json
 import sys
 from pathlib import Path
@@ -22,6 +23,199 @@ TOOL_VERSION = "3.2.0"
 TOOL_INFO_URI = "https://github.com/VyxorDev/appsec-skills-suite"
 
 CONFIDENCE_RANK: dict[str, int] = {"low": 1, "medium": 2, "high": 3}
+SEVERITY_RANK: dict[str, int] = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+_SOURCE_PRIORITY: dict[str, int] = {"ast-taint": 3, "scan-secrets": 2, "audit-workflows": 2, "scan-rules": 1}
+
+
+def dedupe_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Merge overlapping findings targeting the same file/line/CWE, preferring taint/higher severity."""
+    merged: dict[tuple[str, int, str], dict[str, Any]] = {}
+    for rec in findings:
+        if not isinstance(rec, dict):
+            continue
+        target = rec.get("target") if isinstance(rec.get("target"), dict) else {}
+        uri = _normalize_posix_uri(str(target.get("file") or rec.get("file") or ""), "")
+        line_raw = target.get("line_start") or rec.get("sink_line") or rec.get("line") or 0
+        line_no = int(line_raw) if isinstance(line_raw, int) and not isinstance(line_raw, bool) else 0
+        cwe = str(rec.get("cwe") or "").strip().upper()
+        dedup_tag = cwe if cwe.startswith("CWE-") else str(rec.get("category") or rec.get("rule_id") or rec.get("id") or "")
+        key = (uri, line_no, dedup_tag)
+
+        def _score(item: dict[str, Any]) -> tuple[int, int, int]:
+            sev = SEVERITY_RANK.get(str(item.get("severity", "medium")).lower(), 2)
+            src = _SOURCE_PRIORITY.get(str(item.get("skill_source", "")).lower(), 1)
+            conf = CONFIDENCE_RANK.get(str(item.get("confidence", "medium")).lower(), 2)
+            return (sev, src, conf)
+
+        prev = merged.get(key)
+        if prev is None:
+            copy = dict(rec)
+            src_name = str(copy.get("skill_source") or "unknown")
+            rid = str(copy.get("id") or copy.get("rule_id") or "")
+            copy.setdefault("merged_sources", [src_name])
+            copy.setdefault("merged_ids", [rid] if rid else [])
+            merged[key] = copy
+            continue
+
+        winner, loser = (rec, prev) if _score(rec) > _score(prev) else (prev, rec)
+        win_copy = dict(winner)
+        sources = list(dict.fromkeys(list(prev.get("merged_sources", [prev.get("skill_source", "unknown")])) + [str(rec.get("skill_source", "unknown"))]))
+        ids = list(dict.fromkeys(list(prev.get("merged_ids", [prev.get("id", "")])) + [str(rec.get("id") or rec.get("rule_id") or "")]))
+        win_copy["merged_sources"] = [s for s in sources if s]
+        win_copy["merged_ids"] = [i for i in ids if i]
+        # Preserve snippet or remediation if winner lacks them
+        if not win_copy.get("remediation") and loser.get("remediation"):
+            win_copy["remediation"] = loser["remediation"]
+        if not win_copy.get("snippet") and loser.get("snippet"):
+            win_copy["snippet"] = loser["snippet"]
+        merged[key] = win_copy
+
+    out = list(merged.values())
+    out.sort(
+        key=lambda r: (
+            -SEVERITY_RANK.get(str(r.get("severity", "medium")).lower(), 2),
+            _normalize_posix_uri(str((r.get("target") or {}).get("file") or r.get("file") or ""), ""),
+            int((r.get("target") or {}).get("line_start") or r.get("line") or 0),
+        )
+    )
+    return out
+
+
+def build_html_report(
+    findings: list[dict[str, Any]],
+    *,
+    repo_name: str = "",
+    title: str = "AppSec Audit Report",
+    metadata: dict[str, Any] | None = None,
+    unified_diff: str = "",
+) -> str:
+    """Render a self-contained offline single-file HTML report with severity filters, snippets, and remediation."""
+    esc = _html.escape
+    counts = {k: 0 for k in ("critical", "high", "medium", "low", "info")}
+    cards_html: list[str] = []
+    for idx, rec in enumerate(findings, start=1):
+        sev = _normalize_severity(rec.get("severity"))
+        counts[sev] = counts.get(sev, 0) + 1
+        target = rec.get("target") if isinstance(rec.get("target"), dict) else {}
+        evidence = rec.get("evidence") if isinstance(rec.get("evidence"), dict) else {}
+        fpath = _normalize_posix_uri(str(target.get("file") or rec.get("file") or "unknown"), repo_name)
+        line_start = target.get("line_start") or rec.get("line") or ""
+        loc = f"{fpath}:{line_start}" if line_start else fpath
+        cwe = str(rec.get("cwe") or "").strip()
+        src = str(rec.get("skill_source") or "scan")
+        merged_srcs = rec.get("merged_sources")
+        if isinstance(merged_srcs, list) and len(merged_srcs) > 1:
+            src = " + ".join(str(s) for s in merged_srcs)
+        conf = str(rec.get("confidence") or "medium")
+        rec_title = str(rec.get("title") or rec.get("id") or f"Finding {idx}")
+        summary = str(evidence.get("summary") or rec.get("detail") or "")
+        remediation = str(rec.get("remediation") or rec.get("remediation_hint") or summary or "Review and remediate.")
+        snippet = str(rec.get("snippet") or evidence.get("observed_output") or "")
+        search_blob = f"{rec_title} {fpath} {cwe} {src} {sev} {remediation}".lower()
+        cwe_badge = f'<span class="badge cwe">{esc(cwe)}</span>' if cwe else ""
+        snippet_block = f'<pre class="snippet">{esc(snippet)}</pre>' if snippet else ""
+        cards_html.append(
+            f'<article class="card sev-{esc(sev)}" data-sev="{esc(sev)}" data-q="{esc(search_blob)}">'
+            f'<header class="card-hd" onclick="this.parentElement.classList.toggle(\'open\')">'
+            f'<span class="badge b-{esc(sev)}">{esc(sev.upper())}</span>'
+            f'{cwe_badge}'
+            f'<span class="title">{esc(rec_title)}</span>'
+            f'<span class="loc">{esc(loc)}</span>'
+            f'</header>'
+            f'<div class="card-bd">'
+            f'<div class="meta">Source: <b>{esc(src)}</b> &middot; Confidence: <b>{esc(conf)}</b> &middot; Location: <code>{esc(loc)}</code></div>'
+            f'<p class="summary">{esc(summary)}</p>'
+            f'{snippet_block}'
+            f'<div class="remed"><strong>Remediation:</strong> {esc(remediation)}</div>'
+            f'</div></article>'
+        )
+
+    meta_items = [f"Repo: <b>{esc(repo_name or 'workspace')}</b>", f"Total: <b>{len(findings)}</b>"]
+    if metadata:
+        for k, v in metadata.items():
+            if isinstance(v, (str, int, float, bool)):
+                meta_items.append(f"{esc(str(k))}: <b>{esc(str(v))}</b>")
+    diff_section = (
+        f'<section class="diff-box"><h2>Patch Diff</h2><pre class="diff">{esc(unified_diff)}</pre></section>'
+        if unified_diff.strip()
+        else ""
+    )
+    body_cards = "\n".join(cards_html) if cards_html else '<p class="empty">No findings detected.</p>'
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{esc(title)}</title>
+<style>
+  :root {{ --bg:#0f172a; --card:#1e293b; --line:#334155; --fg:#f1f5f9; --muted:#94a3b8; }}
+  * {{ box-sizing:border-box; }}
+  body {{ margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--fg); line-height:1.45; }}
+  .wrap {{ max-width:1100px; margin:0 auto; padding:24px; }}
+  h1 {{ margin:0 0 6px; font-size:1.5rem; }}
+  .meta-bar {{ color:var(--muted); font-size:.9rem; margin-bottom:18px; display:flex; flex-wrap:wrap; gap:14px; }}
+  .controls {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:18px; }}
+  .pill {{ border:1px solid var(--line); background:var(--card); color:var(--fg); padding:6px 12px; border-radius:999px; cursor:pointer; font-size:.82rem; }}
+  .pill.active {{ background:#38bdf8; color:#0f172a; border-color:#38bdf8; font-weight:600; }}
+  #q {{ margin-left:auto; padding:7px 12px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--fg); min-width:240px; }}
+  .card {{ background:var(--card); border:1px solid var(--line); border-radius:10px; margin-bottom:10px; overflow:hidden; }}
+  .card-hd {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:12px 14px; cursor:pointer; }}
+  .card-bd {{ display:none; padding:0 14px 14px; border-top:1px solid var(--line); }}
+  .card.open .card-bd {{ display:block; }}
+  .title {{ font-weight:600; flex:1; min-width:200px; }}
+  .loc {{ font-family:ui-monospace,Consolas,monospace; font-size:.8rem; color:var(--muted); }}
+  .badge {{ padding:2px 8px; border-radius:6px; font-size:.72rem; font-weight:700; letter-spacing:.03em; }}
+  .b-critical {{ background:#7f1d1d; color:#fecaca; }}
+  .b-high {{ background:#7c2d12; color:#fed7aa; }}
+  .b-medium {{ background:#713f12; color:#fef08a; }}
+  .b-low {{ background:#1e3a8a; color:#bfdbfe; }}
+  .b-info {{ background:#334155; color:#e2e8f0; }}
+  .cwe {{ background:#0f172a; border:1px solid var(--line); color:#93c5fd; }}
+  .meta {{ color:var(--muted); font-size:.82rem; margin:10px 0 6px; }}
+  .summary {{ margin:6px 0 10px; font-size:.9rem; }}
+  .snippet,.diff {{ background:#020617; border:1px solid var(--line); border-radius:8px; padding:10px; overflow-x:auto; font-family:ui-monospace,Consolas,monospace; font-size:.8rem; }}
+  .remed {{ background:#0c4a6e33; border-left:3px solid #38bdf8; padding:8px 12px; border-radius:4px; font-size:.88rem; margin-top:8px; }}
+  .empty {{ color:var(--muted); text-align:center; padding:32px; background:var(--card); border-radius:10px; }}
+  .diff-box {{ margin-top:24px; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>{esc(title)}</h1>
+  <div class="meta-bar">{' &middot; '.join(meta_items)}</div>
+  <div class="controls">
+    <button class="pill active" data-f="all" onclick="setSev('all',this)">All ({len(findings)})</button>
+    <button class="pill" data-f="critical" onclick="setSev('critical',this)">Critical ({counts['critical']})</button>
+    <button class="pill" data-f="high" onclick="setSev('high',this)">High ({counts['high']})</button>
+    <button class="pill" data-f="medium" onclick="setSev('medium',this)">Medium ({counts['medium']})</button>
+    <button class="pill" data-f="low" onclick="setSev('low',this)">Low ({counts['low']})</button>
+    <button class="pill" data-f="info" onclick="setSev('info',this)">Info ({counts['info']})</button>
+    <input id="q" type="search" placeholder="Filter by rule, file, CWE, or text..." oninput="applyFilters()">
+  </div>
+  <main id="list">{body_cards}</main>
+  {diff_section}
+</div>
+<script>
+let curSev = 'all';
+function setSev(s, btn) {{
+  curSev = s;
+  document.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
+  btn.classList.add('active');
+  applyFilters();
+}}
+function applyFilters() {{
+  const q = (document.getElementById('q').value || '').trim().toLowerCase();
+  document.querySelectorAll('.card').forEach(c => {{
+    const okSev = curSev === 'all' || c.dataset.sev === curSev;
+    const okQ = !q || (c.dataset.q || '').includes(q);
+    c.style.display = (okSev && okQ) ? '' : 'none';
+  }});
+}}
+</script>
+</body>
+</html>
+"""
 
 SEVERITY_TO_SECURITY_SCORE: dict[str, str] = {
     "info": "1.0",
@@ -303,6 +497,17 @@ def main(argv: list[str] | None = None) -> int:
         choices=("low", "medium", "high"),
         help="Filter exported SARIF results and PR comments to findings meeting this confidence level (default: low).",
     )
+    parser.add_argument(
+        "--format",
+        default="sarif",
+        choices=("sarif", "html"),
+        help="Output report format (default: sarif).",
+    )
+    parser.add_argument(
+        "--dedupe",
+        action="store_true",
+        help="Merge overlapping findings targeting the same file/line/CWE.",
+    )
     args = parser.parse_args(argv)
 
     input_path = Path(args.input)
@@ -343,6 +548,23 @@ def main(argv: list[str] | None = None) -> int:
             for rec in records
             if CONFIDENCE_RANK.get(str(rec.get("confidence", "high")).lower(), 2) >= min_conf_rank
         ]
+    if args.dedupe:
+        records = dedupe_findings(records)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    if args.format == "html":
+        repo_name = ""
+        if records and isinstance(records[0].get("target"), dict):
+            repo_name = str(records[0]["target"].get("repo") or "")
+        html_out = build_html_report(records, repo_name=repo_name, title=f"{args.category} Audit Report")
+        output_path.write_text(html_out, encoding="utf-8")
+        if args.emit_pr_comments:
+            comments = build_pr_review_comments(records)
+            comments_path = Path(args.emit_pr_comments).resolve()
+            comments_path.parent.mkdir(parents=True, exist_ok=True)
+            comments_path.write_text(json.dumps(comments, indent=2) + "\n", encoding="utf-8")
+        print(f"EXPORTED_HTML: results={len(records)} out={output_path}")
+        return 0
 
     posture_obj: dict[str, Any] | None = None
     if args.framework != "none":
@@ -354,7 +576,6 @@ def main(argv: list[str] | None = None) -> int:
             posture_obj = None
 
     sarif = build_sarif(records, category=args.category, framework=args.framework, framework_posture=posture_obj)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(sarif, indent=2) + "\n", encoding="utf-8")
     if args.emit_pr_comments:
         comments = build_pr_review_comments(records)

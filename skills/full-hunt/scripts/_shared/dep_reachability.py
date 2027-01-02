@@ -405,8 +405,216 @@ def _match_sites(dep: dict[str, Any], sites: dict[str, list[dict[str, Any]]], ca
     return uniq, calls
 
 
-def analyze_reachability(repo: Path) -> dict[str, Any]:
+def _parse_ver_tuple(raw: str) -> tuple[int, ...] | None:
+    cleaned = _clean_version_for_purl(raw).lstrip("vV")
+    nums = re.findall(r"\d+", cleaned.split("-", 1)[0])
+    if not nums:
+        return None
+    return tuple(int(x) for x in nums[:4])
+
+
+def _version_matches_constraint(version: str, constraint: str) -> bool:
+    v = _parse_ver_tuple(version)
+    c_str = constraint.strip()
+    if not c_str:
+        return True
+    if v is None:
+        return False
+    for clause in c_str.split(","):
+        cl = clause.strip()
+        if not cl:
+            continue
+        m = re.match(r"^(<=|>=|==|<|>)\s*(.+)$", cl)
+        if not m:
+            if cl.lstrip("vV") != version.lstrip("vV"):
+                return False
+            continue
+        op, rhs_raw = m.group(1), m.group(2)
+        rhs = _parse_ver_tuple(rhs_raw)
+        if rhs is None:
+            return False
+        # Pad tuples to equal length for lexicographic numeric compare
+        mlen = max(len(v), len(rhs))
+        lv = v + (0,) * (mlen - len(v))
+        rv = rhs + (0,) * (mlen - len(rhs))
+        if op == "<" and not (lv < rv):
+            return False
+        if op == "<=" and not (lv <= rv):
+            return False
+        if op == ">" and not (lv > rv):
+            return False
+        if op == ">=" and not (lv >= rv):
+            return False
+        if op == "==" and not (lv == rv):
+            return False
+    return True
+
+
+def _osv_eco_norm(raw: str) -> str:
+    low = raw.strip().lower()
+    if low in ("pypi", "python"):
+        return "pypi"
+    if low in ("npm", "node", "javascript"):
+        return "npm"
+    if low in ("go", "golang"):
+        return "go"
+    return low
+
+
+def load_advisory_db(db_path: Path | None) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    """Load an offline OSV or simplified JSON advisory snapshot keyed by (ecosystem, normalized_name)."""
+    index: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    if db_path is None:
+        return index
+    data = json.loads(db_path.read_text(encoding="utf-8-sig"))
+
+    def _add(eco: str, pkg: str, entry: dict[str, Any]) -> None:
+        ne = _osv_eco_norm(eco)
+        np = _norm_pkg(pkg) if ne == "pypi" else pkg.strip()
+        index.setdefault((ne, np), []).append(entry)
+
+    # Format A: {"pypi": {"requests": [{"id": "CVE-...", "affected": "<2.32.0", ...}]}}
+    if isinstance(data, dict) and not any(k in data for k in ("vulns", "advisories", "id")):
+        for eco_key, pkg_map in data.items():
+            if not isinstance(pkg_map, dict):
+                continue
+            for pkg_name, advs in pkg_map.items():
+                if not isinstance(advs, list):
+                    continue
+                for adv in advs:
+                    if isinstance(adv, dict):
+                        _add(eco_key, pkg_name, {
+                            "id": str(adv.get("id", "")),
+                            "aliases": list(adv.get("aliases", [])),
+                            "severity": str(adv.get("severity", "high")).lower(),
+                            "summary": str(adv.get("summary", "")),
+                            "affected": str(adv.get("affected", "")),
+                            "fixed": str(adv.get("fixed", "")),
+                            "versions": list(adv.get("versions", [])),
+                            "ranges": [],
+                        })
+        return index
+
+    # Format B: OSV list, single OSV object, or {"vulns": [...]} / {"advisories": [...]}
+    records: list[Any]
+    if isinstance(data, list):
+        records = data
+    elif isinstance(data, dict):
+        if isinstance(data.get("vulns"), list):
+            records = data["vulns"]
+        elif isinstance(data.get("advisories"), list):
+            records = data["advisories"]
+        elif data.get("id"):
+            records = [data]
+        else:
+            records = []
+    else:
+        records = []
+
+    for rec in records:
+        if not isinstance(rec, dict):
+            continue
+        adv_id = str(rec.get("id", ""))
+        aliases = [str(a) for a in rec.get("aliases", []) if isinstance(a, str)]
+        summary = str(rec.get("summary") or rec.get("details") or "")[:240]
+        db_spec = rec.get("database_specific") if isinstance(rec.get("database_specific"), dict) else {}
+        sev = str(db_spec.get("severity") or rec.get("severity") or "high")
+        if isinstance(rec.get("severity"), list):
+            sev = str(db_spec.get("severity") or "high")
+        sev = sev.lower()
+
+        if isinstance(rec.get("affected"), list):
+            for aff in rec["affected"]:
+                if not isinstance(aff, dict):
+                    continue
+                pkg_obj = aff.get("package") if isinstance(aff.get("package"), dict) else {}
+                eco = str(pkg_obj.get("ecosystem") or rec.get("ecosystem") or "")
+                pkg = str(pkg_obj.get("name") or rec.get("package") or "")
+                if not eco or not pkg:
+                    continue
+                _add(eco, pkg, {
+                    "id": adv_id,
+                    "aliases": aliases,
+                    "severity": sev,
+                    "summary": summary,
+                    "affected": "",
+                    "fixed": "",
+                    "versions": [str(v) for v in aff.get("versions", []) if isinstance(v, str)],
+                    "ranges": list(aff.get("ranges", [])) if isinstance(aff.get("ranges"), list) else [],
+                })
+        elif rec.get("ecosystem") and rec.get("package"):
+            _add(str(rec["ecosystem"]), str(rec["package"]), {
+                "id": adv_id,
+                "aliases": aliases,
+                "severity": sev,
+                "summary": summary,
+                "affected": str(rec.get("affected", "")),
+                "fixed": str(rec.get("fixed", "")),
+                "versions": [str(v) for v in rec.get("versions", []) if isinstance(v, str)],
+                "ranges": [],
+            })
+    return index
+
+
+def _match_advisories(dep: dict[str, Any], adv_index: dict[tuple[str, str], list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    if not adv_index:
+        return []
+    eco = _osv_eco_norm(dep["ecosystem"])
+    name = _norm_pkg(dep["name"]) if eco == "pypi" else dep["name"]
+    cands = adv_index.get((eco, name), [])
+    if not cands:
+        return []
+    ver = _clean_version_for_purl(str(dep.get("spec") or ""))
+    hits: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for adv in cands:
+        matched = False
+        fixed_ver = adv.get("fixed", "")
+        if ver and adv.get("versions") and ver in adv["versions"]:
+            matched = True
+        elif adv.get("affected"):
+            matched = _version_matches_constraint(ver, adv["affected"])
+        elif adv.get("ranges"):
+            for rng in adv["ranges"]:
+                if not isinstance(rng, dict):
+                    continue
+                events = rng.get("events", [])
+                intro = ""
+                fixed = ""
+                for ev in events:
+                    if isinstance(ev, dict):
+                        if "introduced" in ev:
+                            intro = str(ev["introduced"])
+                        if "fixed" in ev:
+                            fixed = str(ev["fixed"])
+                if not ver:
+                    continue
+                ok_low = True if intro in ("", "0") else _version_matches_constraint(ver, f">={intro}")
+                ok_high = True if not fixed else _version_matches_constraint(ver, f"<{fixed}")
+                if ok_low and ok_high:
+                    matched = True
+                    if fixed and not fixed_ver:
+                        fixed_ver = fixed
+                    break
+        elif not ver:
+            matched = True
+        if matched and adv["id"] not in seen_ids:
+            seen_ids.add(adv["id"])
+            hits.append(
+                {
+                    "id": adv["id"],
+                    "aliases": adv.get("aliases", []),
+                    "severity": adv.get("severity", "high"),
+                    "summary": adv.get("summary", ""),
+                    "fixed": fixed_ver,
+                }
+            )
+    return hits
+
+
+def analyze_reachability(repo: Path, advisory_db: Path | None = None) -> dict[str, Any]:
     declared, script_tokens = _collect_declared_deps(repo)
+    adv_index = load_advisory_db(advisory_db)
 
     py_prod: dict[str, list[dict[str, Any]]] = {}
     py_test: dict[str, list[dict[str, Any]]] = {}
@@ -448,6 +656,9 @@ def analyze_reachability(repo: Path) -> dict[str, Any]:
 
     results: list[dict[str, Any]] = []
     counts = {"reachable": 0, "dev-only": 0, "unused": 0}
+    total_cve_matches = 0
+    reachable_cves = 0
+    suppressed_unreachable_cves = 0
     for dep in declared:
         eco = dep["ecosystem"]
         name = dep["name"]
@@ -507,18 +718,34 @@ def analyze_reachability(repo: Path) -> dict[str, Any]:
         }
         if upgrade_hint is not None:
             entry["upgrade_hint"] = upgrade_hint
+        if adv_index:
+            matched_advs = _match_advisories(dep, adv_index)
+            entry["advisories"] = matched_advs
+            if matched_advs:
+                total_cve_matches += len(matched_advs)
+                if cls == "reachable":
+                    reachable_cves += len(matched_advs)
+                else:
+                    suppressed_unreachable_cves += len(matched_advs)
         results.append(entry)
+
+    summary_obj: dict[str, Any] = {
+        "total_direct_deps": len(results),
+        "reachable": counts["reachable"],
+        "dev_only": counts["dev-only"],
+        "unused": counts["unused"],
+        "dynamic_imports_detected": dyn_detected,
+    }
+    if adv_index:
+        summary_obj["advisory_db"] = advisory_db.name if advisory_db else ""
+        summary_obj["cve_matches"] = total_cve_matches
+        summary_obj["reachable_cves"] = reachable_cves
+        summary_obj["suppressed_unreachable_cves"] = suppressed_unreachable_cves
 
     return {
         "schema_version": SCHEMA_VERSION,
         "repo": repo.name,
-        "summary": {
-            "total_direct_deps": len(results),
-            "reachable": counts["reachable"],
-            "dev_only": counts["dev-only"],
-            "unused": counts["unused"],
-            "dynamic_imports_detected": dyn_detected,
-        },
+        "summary": summary_obj,
         "dependencies": results,
     }
 
@@ -531,7 +758,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--emit-vex", help="Optional output CycloneDX 1.7 VEX JSON path.")
     parser.add_argument("--product-name", default="", help="Product name for emitted VEX (defaults to repo name).")
     parser.add_argument("--deterministic", action="store_true", help="Emit deterministic UUID5 serialNumber for VEX.")
+    parser.add_argument("--advisory-db", default="", help="Optional offline OSV/JSON advisory snapshot to map reachable deps to CVEs.")
     parser.add_argument("--fail-on-unused", action="store_true", help="Exit 2 if any unused runtime dependency is found.")
+    parser.add_argument("--fail-on-cve", action="store_true", help="Exit 2 if any reachable dependency matches a CVE in --advisory-db.")
     args = parser.parse_args(argv)
 
     repo = Path(args.repo).resolve()
@@ -539,7 +768,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: repo directory not found: {repo}", file=sys.stderr)
         return 1
 
-    report = analyze_reachability(repo)
+    adv_path: Path | None = None
+    if args.advisory_db:
+        adv_path = Path(args.advisory_db).resolve()
+        if not adv_path.is_file():
+            print(f"ERROR: advisory DB file not found: {adv_path}", file=sys.stderr)
+            return 1
+
+    report = analyze_reachability(repo, advisory_db=adv_path)
     if args.out:
         out_path = Path(args.out).resolve()
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -559,10 +795,13 @@ def main(argv: list[str] | None = None) -> int:
         vex_path.write_text(json.dumps(vex, indent=2) + "\n", encoding="utf-8")
 
     s = report["summary"]
+    cve_suffix = f" reachable_cves={s['reachable_cves']} suppressed_cves={s['suppressed_unreachable_cves']}" if "cve_matches" in s else ""
     print(
         f"REACHABILITY: total={s['total_direct_deps']} reachable={s['reachable']} "
-        f"dev_only={s['dev_only']} unused={s['unused']}"
+        f"dev_only={s['dev_only']} unused={s['unused']}{cve_suffix}"
     )
+    if args.fail_on_cve and s.get("reachable_cves", 0) > 0:
+        return 2
     if args.fail_on_unused and s["unused"] > 0:
         return 2
     return 0

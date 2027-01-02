@@ -1,0 +1,151 @@
+{
+  "schema_version": "1.0.0",
+  "engine": "taint",
+  "description": "Golden TP/FP taint benchmark corpus across Python, JS/TS, Go, Rust, and Java.",
+  "cases": [
+    {
+      "id": "py-cmd-tp",
+      "lang": "python",
+      "filename": "app.py",
+      "content": "import os\ndef handle(request):\n    cmd = request.args['cmd']\n    os.system(cmd)\n",
+      "expected_rules": ["AST-CMD-001"],
+      "forbidden_rules": []
+    },
+    {
+      "id": "py-cmd-shlex-fp",
+      "lang": "python",
+      "filename": "app_safe.py",
+      "content": "import os, shlex\ndef handle(request):\n    cmd = shlex.quote(request.args['cmd'])\n    os.system(cmd)\n",
+      "expected_rules": [],
+      "forbidden_rules": ["AST-CMD-001"]
+    },
+    {
+      "id": "py-sqli-tp",
+      "lang": "python",
+      "filename": "db.py",
+      "content": "def get_user(request, cur):\n    uid = request.args['id']\n    cur.execute(f'SELECT * FROM users WHERE id={uid}')\n",
+      "expected_rules": ["AST-SQLI-001"],
+      "forbidden_rules": []
+    },
+    {
+      "id": "py-sqli-param-fp",
+      "lang": "python",
+      "filename": "db_safe.py",
+      "content": "def get_user(request, cur):\n    uid = request.args['id']\n    cur.execute('SELECT * FROM users WHERE id=?', (uid,))\n",
+      "expected_rules": [],
+      "forbidden_rules": ["AST-SQLI-001"]
+    },
+    {
+      "id": "py-path-tp",
+      "lang": "python",
+      "filename": "files.py",
+      "content": "from pathlib import Path\ndef read_doc(request, base):\n    p = Path(base) / request.args['name']\n    return p.read_text()\n",
+      "expected_rules": ["AST-PATH-001"],
+      "forbidden_rules": []
+    },
+    {
+      "id": "py-path-guarded-fp",
+      "lang": "python",
+      "filename": "files_safe.py",
+      "content": "from pathlib import Path\ndef read_doc(request, base):\n    p = (Path(base) / request.args['name']).resolve()\n    if not p.is_relative_to(Path(base).resolve()):\n        raise ValueError('bad')\n    return p.read_text()\n",
+      "expected_rules": [],
+      "forbidden_rules": ["AST-PATH-001"]
+    },
+    {
+      "id": "js-cmd-multiline-tp",
+      "lang": "js_ts",
+      "filename": "cmd.js",
+      "content": "function run(req, res) {\n  const arg = req.query.cmd;\n  exec(\n    arg\n  );\n}\n",
+      "expected_rules": ["TAINT-JS-CMD-001"],
+      "forbidden_rules": []
+    },
+    {
+      "id": "js-scope-isolation-fp",
+      "lang": "js_ts",
+      "filename": "routes.js",
+      "content": "app.get('/a', (req, res) => {\n  const target = req.query.next;\n  console.log(target);\n});\napp.get('/b', (req, res) => {\n  res.redirect(target);\n});\n",
+      "expected_rules": [],
+      "forbidden_rules": ["TAINT-JS-REDIR-001"]
+    },
+    {
+      "id": "js-xss-dompurify-fp",
+      "lang": "js_ts",
+      "filename": "view.js",
+      "content": "function render(req, el) {\n  const safe = DOMPurify.sanitize(req.query.html);\n  el.innerHTML = safe;\n}\n",
+      "expected_rules": [],
+      "forbidden_rules": ["TAINT-JS-XSS-001"]
+    },
+    {
+      "id": "js-redir-multiline-tp",
+      "lang": "js_ts",
+      "filename": "redir.js",
+      "content": "function go(req, res) {\n  const dest = req.query.next;\n  res.redirect(\n    302,\n    dest\n  );\n}\n",
+      "expected_rules": ["TAINT-JS-REDIR-001"],
+      "forbidden_rules": []
+    },
+    {
+      "id": "js-redir-encoded-fp",
+      "lang": "js_ts",
+      "filename": "redir_safe.js",
+      "content": "function go(req, res) {\n  const dest = encodeURIComponent(req.query.next);\n  res.redirect('/search?q=' + dest);\n}\n",
+      "expected_rules": [],
+      "forbidden_rules": ["TAINT-JS-REDIR-001"]
+    },
+    {
+      "id": "js-path-basename-fp",
+      "lang": "js_ts",
+      "filename": "dl_safe.js",
+      "content": "function dl(req, res) {\n  const f = path.basename(req.query.file);\n  res.sendFile(f);\n}\n",
+      "expected_rules": [],
+      "forbidden_rules": ["TAINT-JS-PATH-001"]
+    },
+    {
+      "id": "go-path-multiline-tp",
+      "lang": "go",
+      "filename": "file.go",
+      "content": "package main\nimport (\"net/http\"; \"os\")\nfunc read(w http.ResponseWriter, r *http.Request) {\n  name := r.URL.Query().Get(\"f\")\n  os.Open(\n    name,\n  )\n}\n",
+      "expected_rules": ["TAINT-GO-PATH-001"],
+      "forbidden_rules": []
+    },
+    {
+      "id": "go-path-clean-fp",
+      "lang": "go",
+      "filename": "file_safe.go",
+      "content": "package main\nimport (\"net/http\"; \"os\"; \"path/filepath\")\nfunc read(w http.ResponseWriter, r *http.Request) {\n  name := filepath.Clean(r.URL.Query().Get(\"f\"))\n  os.Open(name)\n}\n",
+      "expected_rules": [],
+      "forbidden_rules": ["TAINT-GO-PATH-001"]
+    },
+    {
+      "id": "go-path-rel-fp",
+      "lang": "go",
+      "filename": "file_rel.go",
+      "content": "package main\nimport (\"net/http\"; \"os\"; \"path/filepath\")\nfunc read(w http.ResponseWriter, r *http.Request) {\n  name := r.URL.Query().Get(\"f\")\n  if _, err := filepath.Rel(\"/safe\", name); err != nil { return }\n  os.Open(name)\n}\n",
+      "expected_rules": [],
+      "forbidden_rules": ["TAINT-GO-PATH-001"]
+    },
+    {
+      "id": "go-scope-isolation-fp",
+      "lang": "go",
+      "filename": "handlers.go",
+      "content": "package main\nimport (\"net/http\"; \"os/exec\")\nfunc first(w http.ResponseWriter, r *http.Request) {\n  cmd := r.FormValue(\"cmd\")\n  _ = cmd\n}\nfunc second(w http.ResponseWriter, r *http.Request) {\n  exec.Command(cmd)\n}\n",
+      "expected_rules": [],
+      "forbidden_rules": ["TAINT-GO-CMD-001"]
+    },
+    {
+      "id": "rust-cmd-tp",
+      "lang": "rust",
+      "filename": "main.rs",
+      "content": "use std::process::Command;\nfn run() {\n    let arg = std::env::args().nth(1).unwrap();\n    Command::new(arg).status();\n}\n",
+      "expected_rules": ["TAINT-RS-CMD-001"],
+      "forbidden_rules": []
+    },
+    {
+      "id": "java-exec-tp",
+      "lang": "java",
+      "filename": "App.java",
+      "content": "public class App {\n  public void handle(HttpServletRequest req) throws Exception {\n    String cmd = req.getParameter(\"cmd\");\n    Runtime.getRuntime().exec(cmd);\n  }\n}\n",
+      "expected_rules": ["TAINT-JAVA-CMD-001"],
+      "forbidden_rules": []
+    }
+  ]
+}

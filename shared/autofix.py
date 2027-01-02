@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = "1.1.0"
-EXCLUDED_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", "vendor", "fixtures"})
+EXCLUDED_DIRS = frozenset({".git", ".appsec-cache", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", "vendor", "fixtures"})
 
 CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
 
@@ -53,6 +53,26 @@ TRANSFORM_META: dict[str, dict[str, str]] = {
         "confidence": "high",
         "explanation": "Adds 'USER 1000:1000' before CMD/ENTRYPOINT so the container does not run as root.",
     },
+    "js:security-headers": {
+        "confidence": "medium",
+        "explanation": "Adds Express res.setHeader middleware for X-Content-Type-Options and X-Frame-Options.",
+    },
+    "js:innerHTML-to-textContent": {
+        "confidence": "medium",
+        "explanation": "Adds a review hint comment above innerHTML assignment recommending textContent to avoid DOM XSS.",
+    },
+    "go:http-server-timeouts": {
+        "confidence": "high",
+        "explanation": "Adds ReadHeaderTimeout/ReadTimeout/WriteTimeout to Go http.Server (or a review hint if time is not imported).",
+    },
+}
+
+RULE_TO_TRANSFORMS: dict[str, tuple[str, ...]] = {
+    "WEB-DESER-001": ("py:yaml.safe_load",),
+    "IAC-DOCKER-ROOT-001": ("docker:non-root-user",),
+    "GHA-PERM-001": ("gha:permissions-contents-read",),
+    "JS-XSS-001": ("js:innerHTML-to-textContent",),
+    "TAINT-JS-XSS-001": ("js:innerHTML-to-textContent",),
 }
 
 
@@ -78,15 +98,19 @@ def _utf8_stdio() -> None:
                 pass
 
 
-def _transform_python(text: str) -> tuple[str, list[str]]:
+def _transform_python(text: str, allow: set[str] | None = None) -> tuple[str, list[str]]:
+    def _ok(tid: str) -> bool:
+        return allow is None or tid in allow
+
     applied: list[str] = []
     updated = text
 
-    def _fix_yaml(m: re.Match[str]) -> str:
-        applied.append("py:yaml.safe_load")
-        return f"yaml.safe_load({m.group(1)})"
+    if _ok("py:yaml.safe_load"):
+        def _fix_yaml(m: re.Match[str]) -> str:
+            applied.append("py:yaml.safe_load")
+            return f"yaml.safe_load({m.group(1)})"
 
-    updated = YAML_LOAD_RE.sub(_fix_yaml, updated)
+        updated = YAML_LOAD_RE.sub(_fix_yaml, updated)
 
     def _fix_requests_timeout(m: re.Match[str]) -> str:
         inner = m.group(2)
@@ -103,19 +127,22 @@ def _transform_python(text: str) -> tuple[str, list[str]]:
         if stripped.startswith((">>>", "#", "'", '"')):
             new_lines.append(line)
             continue
-        if MD5_SHA1_RE.search(line) and "usedforsecurity=False" not in line.replace(" ", ""):
+        if _ok("py:hashlib.sha256") and MD5_SHA1_RE.search(line) and "usedforsecurity=False" not in line.replace(" ", ""):
             new_line = MD5_SHA1_RE.sub("hashlib.sha256(", line)
             if new_line != line:
                 applied.append("py:hashlib.sha256")
             line = new_line
-        if "requests." in line and "timeout" not in line:
+        if _ok("py:requests.timeout") and "requests." in line and "timeout" not in line:
             line = REQUESTS_CALL_RE.sub(_fix_requests_timeout, line)
         new_lines.append(line)
     updated = "".join(new_lines)
     return updated, sorted(set(applied))
 
 
-def _transform_json(text: str, fname_low: str) -> tuple[str, list[str]]:
+def _transform_json(text: str, fname_low: str, allow: set[str] | None = None) -> tuple[str, list[str]]:
+    def _ok(tid: str) -> bool:
+        return allow is None or tid in allow
+
     applied: list[str] = []
     data = json.loads(text)
     if not isinstance(data, dict):
@@ -123,7 +150,7 @@ def _transform_json(text: str, fname_low: str) -> tuple[str, list[str]]:
 
     changed = False
     # OpenAPI servers[*].url http -> https (non-localhost)
-    if "openapi" in data or "swagger" in data:
+    if _ok("openapi:https-server") and ("openapi" in data or "swagger" in data):
         servers = data.get("servers")
         if isinstance(servers, list):
             for srv in servers:
@@ -135,7 +162,7 @@ def _transform_json(text: str, fname_low: str) -> tuple[str, list[str]]:
                         changed = True
 
     # MCP tools JSON inputSchema missing additionalProperties: false
-    if "tools" in data and isinstance(data["tools"], list) and ("mcp" in fname_low or "tools" in fname_low):
+    if _ok("mcp:additionalProperties-false") and "tools" in data and isinstance(data["tools"], list) and ("mcp" in fname_low or "tools" in fname_low):
         for tool in data["tools"]:
             if isinstance(tool, dict) and isinstance(tool.get("inputSchema"), dict):
                 if tool["inputSchema"].get("additionalProperties") is not False:
@@ -148,7 +175,9 @@ def _transform_json(text: str, fname_low: str) -> tuple[str, list[str]]:
     return json.dumps(data, indent=2) + "\n", sorted(set(applied))
 
 
-def _transform_dockerfile(text: str) -> tuple[str, list[str]]:
+def _transform_dockerfile(text: str, allow: set[str] | None = None) -> tuple[str, list[str]]:
+    if allow is not None and "docker:non-root-user" not in allow:
+        return text, []
     if not re.search(r"^\s*FROM\s+", text, re.MULTILINE):
         return text, []
     if re.search(r"^\s*USER\s+(?!root\b|0\b)\S+", text, re.MULTILINE):
@@ -163,10 +192,100 @@ def _transform_dockerfile(text: str) -> tuple[str, list[str]]:
     return "".join(new_lines), ["docker:non-root-user"]
 
 
-def _transform_workflow_yaml(text: str) -> tuple[str, list[str]]:
+def _transform_js_or_html(text: str, is_html: bool, allow: set[str] | None = None) -> tuple[str, list[str]]:
+    def _ok(tid: str) -> bool:
+        return allow is None or tid in allow
+
     applied: list[str] = []
     updated = text
-    if not re.search(r"^\s*permissions\s*:", updated, re.MULTILINE):
+    hint_marker = "appsec-fix-hint: prefer .textContent over .innerHTML"
+
+    # 1. Express security headers middleware (res.setHeader)
+    if (
+        not is_html
+        and _ok("js:security-headers")
+        and "express()" in updated
+        and "X-Content-Type-Options" not in updated
+        and "helmet(" not in updated
+    ):
+        lines = updated.splitlines(keepends=True)
+        out_lines: list[str] = []
+        inserted = False
+        for ln in lines:
+            out_lines.append(ln)
+            m = re.match(r"^([ \t]*)(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*express\s*\(\s*\)\s*;?", ln)
+            if m and not inserted:
+                indent, app_var = m.group(1), m.group(2)
+                mw = (
+                    f"{indent}{app_var}.use((req, res, next) => {{\n"
+                    f"{indent}  res.setHeader('X-Content-Type-Options', 'nosniff');\n"
+                    f"{indent}  res.setHeader('X-Frame-Options', 'DENY');\n"
+                    f"{indent}  next();\n"
+                    f"{indent}}});\n"
+                )
+                out_lines.append(mw)
+                applied.append("js:security-headers")
+                inserted = True
+        updated = "".join(out_lines)
+
+    # 2. innerHTML -> textContent review hint comment (idempotent)
+    if _ok("js:innerHTML-to-textContent") and ".innerHTML" in updated:
+        lines = updated.splitlines(keepends=True)
+        out_lines = []
+        for idx, ln in enumerate(lines):
+            prev_ln = lines[idx - 1] if idx > 0 else ""
+            if (
+                re.search(r"\.innerHTML\s*=", ln)
+                and not ln.lstrip().startswith(("//", "/*", "*", "<!--"))
+                and hint_marker not in prev_ln
+                and hint_marker not in ln
+            ):
+                indent = ln[: len(ln) - len(ln.lstrip(" \t"))]
+                out_lines.append(f"{indent}// {hint_marker} to avoid DOM XSS\n")
+                applied.append("js:innerHTML-to-textContent")
+            out_lines.append(ln)
+        updated = "".join(out_lines)
+
+    return updated, sorted(set(applied))
+
+
+def _transform_go(text: str, allow: set[str] | None = None) -> tuple[str, list[str]]:
+    if allow is not None and "go:http-server-timeouts" not in allow:
+        return text, []
+    if "&http.Server{" not in text:
+        return text, []
+    if "ReadHeaderTimeout" in text or "appsec-fix-hint: add ReadHeaderTimeout" in text:
+        return text, []
+    has_time_import = bool(re.search(r'"time"', text))
+    lines = text.splitlines(keepends=True)
+    out_lines: list[str] = []
+    changed = False
+    for ln in lines:
+        if "&http.Server{" in ln and not changed and not ln.lstrip().startswith("//"):
+            indent = ln[: len(ln) - len(ln.lstrip(" \t"))]
+            if has_time_import and ln.rstrip().endswith("{"):
+                out_lines.append(ln)
+                out_lines.append(f"{indent}\tReadHeaderTimeout: 10 * time.Second,\n")
+                out_lines.append(f"{indent}\tReadTimeout:       30 * time.Second,\n")
+                out_lines.append(f"{indent}\tWriteTimeout:      30 * time.Second,\n")
+            else:
+                out_lines.append(f"{indent}// appsec-fix-hint: add ReadHeaderTimeout, ReadTimeout, and WriteTimeout to http.Server\n")
+                out_lines.append(ln)
+            changed = True
+        else:
+            out_lines.append(ln)
+    if not changed:
+        return text, []
+    return "".join(out_lines), ["go:http-server-timeouts"]
+
+
+def _transform_workflow_yaml(text: str, allow: set[str] | None = None) -> tuple[str, list[str]]:
+    def _ok(tid: str) -> bool:
+        return allow is None or tid in allow
+
+    applied: list[str] = []
+    updated = text
+    if _ok("gha:permissions-contents-read") and not re.search(r"^\s*permissions\s*:", updated, re.MULTILINE):
         lines = updated.splitlines(keepends=True)
         on_idx = None
         for idx, ln in enumerate(lines):
@@ -186,37 +305,56 @@ def _transform_workflow_yaml(text: str) -> tuple[str, list[str]]:
             applied.append("gha:permissions-contents-read")
 
     # Add persist-credentials: false on simple actions/checkout steps lacking a with: block
-    wf_lines = updated.splitlines(keepends=True)
-    out_lines: list[str] = []
-    i = 0
-    while i < len(wf_lines):
-        ln = wf_lines[i]
-        out_lines.append(ln)
-        m = re.match(r"^([ \t]*)-[ \t]+uses:[ \t]+actions/checkout@", ln)
-        if m:
-            step_indent = m.group(1)
-            prop_indent = step_indent + "  "
-            j = i + 1
-            has_with_or_persist = False
-            while j < len(wf_lines):
-                nxt = wf_lines[j]
-                if nxt.strip() == "" or nxt.lstrip().startswith("#"):
+    if _ok("gha:persist-credentials-false"):
+        wf_lines = updated.splitlines(keepends=True)
+        out_lines: list[str] = []
+        i = 0
+        while i < len(wf_lines):
+            ln = wf_lines[i]
+            out_lines.append(ln)
+            m = re.match(r"^([ \t]*)-[ \t]+uses:[ \t]+actions/checkout@", ln)
+            if m:
+                step_indent = m.group(1)
+                prop_indent = step_indent + "  "
+                j = i + 1
+                has_with_or_persist = False
+                while j < len(wf_lines):
+                    nxt = wf_lines[j]
+                    if nxt.strip() == "" or nxt.lstrip().startswith("#"):
+                        j += 1
+                        continue
+                    nxt_indent = nxt[: len(nxt) - len(nxt.lstrip(" \t"))]
+                    if len(nxt_indent) <= len(step_indent):
+                        break
+                    if re.match(r"^[ \t]*(?:with|persist-credentials)\s*:", nxt):
+                        has_with_or_persist = True
+                        break
                     j += 1
-                    continue
-                nxt_indent = nxt[: len(nxt) - len(nxt.lstrip(" \t"))]
-                if len(nxt_indent) <= len(step_indent):
-                    break
-                if re.match(r"^[ \t]*(?:with|persist-credentials)\s*:", nxt):
-                    has_with_or_persist = True
-                    break
-                j += 1
-            if not has_with_or_persist:
-                out_lines.append(f"{prop_indent}with:\n")
-                out_lines.append(f"{prop_indent}  persist-credentials: false\n")
-                applied.append("gha:persist-credentials-false")
-        i += 1
-    updated = "".join(out_lines)
+                if not has_with_or_persist:
+                    out_lines.append(f"{prop_indent}with:\n")
+                    out_lines.append(f"{prop_indent}  persist-credentials: false\n")
+                    applied.append("gha:persist-credentials-false")
+            i += 1
+        updated = "".join(out_lines)
     return updated, sorted(set(applied))
+
+
+def _expand_only_filter(only_tokens: list[str] | None) -> set[str] | None:
+    if not only_tokens:
+        return None
+    allowed: set[str] = set()
+    for raw in only_tokens:
+        for tok in raw.split(","):
+            t = tok.strip()
+            if not t:
+                continue
+            if t in TRANSFORM_META:
+                allowed.add(t)
+            elif t.upper() in RULE_TO_TRANSFORMS:
+                allowed.update(RULE_TO_TRANSFORMS[t.upper()])
+            else:
+                allowed.add(t)
+    return allowed or None
 
 
 def propose_fixes(
@@ -224,12 +362,14 @@ def propose_fixes(
     apply: bool = False,
     verify_cmd: str | None = None,
     min_confidence: str = "low",
+    only: list[str] | None = None,
 ) -> dict[str, Any]:
     patches: list[str] = []
     proposed: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
     backups: dict[Path, str] = {}
     min_rank = CONFIDENCE_RANK.get(min_confidence.lower(), 1)
+    allow_set = _expand_only_filter(only)
 
     for dirpath, dirnames, filenames in os.walk(repo, followlinks=False):
         dirnames[:] = sorted(d for d in dirnames if d.lower() not in EXCLUDED_DIRS)
@@ -246,7 +386,7 @@ def propose_fixes(
             new_text = raw
             transforms: list[str] = []
             if low.endswith(".py"):
-                new_text, transforms = _transform_python(raw)
+                new_text, transforms = _transform_python(raw, allow=allow_set)
                 if transforms:
                     try:
                         ast.parse(new_text, filename=rel)
@@ -255,16 +395,22 @@ def propose_fixes(
                         continue
             elif low.endswith(".json"):
                 try:
-                    new_text, transforms = _transform_json(raw, low)
+                    new_text, transforms = _transform_json(raw, low, allow=allow_set)
                     if transforms:
                         json.loads(new_text)
                 except json.JSONDecodeError as exc:
                     skipped.append({"file": rel, "reason": f"json round-trip failed: {exc}"})
                     continue
             elif rel.lower().startswith(".github/workflows/") and low.endswith((".yml", ".yaml")):
-                new_text, transforms = _transform_workflow_yaml(raw)
+                new_text, transforms = _transform_workflow_yaml(raw, allow=allow_set)
             elif low == "dockerfile" or low.startswith("dockerfile."):
-                new_text, transforms = _transform_dockerfile(raw)
+                new_text, transforms = _transform_dockerfile(raw, allow=allow_set)
+            elif low.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
+                new_text, transforms = _transform_js_or_html(raw, is_html=False, allow=allow_set)
+            elif low.endswith((".html", ".htm")):
+                new_text, transforms = _transform_js_or_html(raw, is_html=True, allow=allow_set)
+            elif low.endswith(".go"):
+                new_text, transforms = _transform_go(raw, allow=allow_set)
 
             if transforms and new_text != raw:
                 conf = _patch_confidence(transforms)
@@ -356,6 +502,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-json", help="Optional output path for summary JSON.")
     parser.add_argument("--diff", action="store_true", help="Print unified diff to stdout (dry-run preview).")
     parser.add_argument("--apply", action="store_true", help="Apply validated patches in place (default: dry-run).")
+    parser.add_argument("--check", action="store_true", help="CI mode: do not modify files; exit 2 if any fixable patch exists.")
+    parser.add_argument(
+        "--only",
+        "--rule",
+        dest="only",
+        action="append",
+        default=[],
+        help="Comma-separated transform IDs or rule IDs to include (e.g. py:requests.timeout,docker:non-root-user).",
+    )
     parser.add_argument(
         "--verify-cmd",
         default="",
@@ -405,12 +560,16 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     verify_cmd = args.verify_cmd.strip() or None
+    effective_apply = bool(args.apply) and not bool(args.check)
     result = propose_fixes(
         repo,
-        apply=bool(args.apply),
+        apply=effective_apply,
         verify_cmd=verify_cmd,
         min_confidence=args.min_confidence,
+        only=args.only or None,
     )
+    if args.check:
+        result["mode"] = "check"
     if validation_summary is not None:
         result["findings_validation"] = validation_summary
         patched_files = {item["file"] for item in result["proposed"]}
@@ -442,6 +601,8 @@ def main(argv: list[str] | None = None) -> int:
         f"AUTOFIX: mode={result['mode']} patches={result['patch_count']} skipped={len(result['skipped'])}{suffix}"
     )
     if verify_cmd and result.get("verify_passed") is False:
+        return 2
+    if args.check and result["patch_count"] > 0:
         return 2
     return 0
 

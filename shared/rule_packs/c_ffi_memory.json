@@ -43,7 +43,7 @@
       "*.cc",
       "*.hpp"
     ],
-    "pattern": "(?<![A-Za-z0-9_.])(?:s?scanf|fscanf)\\s*\\([^;\\n]*\"[^\"]*(?<!\\d)%s",
+    "pattern": "(?<![A-Za-z0-9_.])(?:s?scanf|fscanf)\\s*\\(",
     "exclude_guard": null,
     "capability_provides": [
       "rce"
@@ -74,7 +74,7 @@
       "*.cc",
       "*.hpp"
     ],
-    "pattern": "(?<![A-Za-z0-9_.])(?:printf\\s*\\(\\s*(?!\\s*\")(?!const\\s+char\\b)|fprintf\\s*\\([^,\\n]+,\\s*(?!\\s*\")|snprintf\\s*\\([^,\\n]+,[^,\\n]+,\\s*(?!\\s*\")|syslog\\s*\\([^,\\n]+,\\s*(?!\\s*\"))",
+    "pattern": "(?<![A-Za-z0-9_.])(?:printf|fprintf|snprintf|syslog)\\s*\\(",
     "exclude_guard": null,
     "capability_provides": [
       "rce",
@@ -106,7 +106,7 @@
       "*.cc",
       "*.hpp"
     ],
-    "pattern": "(?<![A-Za-z0-9_.])(?:system|popen|_popen)\\s*\\(\\s*(?!\")",
+    "pattern": "(?<![A-Za-z0-9_.])(?:system|popen|_popen)\\s*\\(",
     "exclude_guard": null,
     "capability_provides": [
       "rce"

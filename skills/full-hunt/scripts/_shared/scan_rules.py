@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import fnmatch
 import hashlib
@@ -13,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -27,8 +29,11 @@ SCHEMA_VERSION = "0.2.0"
 RULE_PACKS_DIR = SCRIPT_DIR / "rule_packs"
 
 DEFAULT_EXCLUDED_DIRS = frozenset(
-    {".git", "tests", "test", "__tests__", "mocks", "fixtures", "benchmarks", "docs", "vendor", "node_modules", "evals"}
+    {".git", ".appsec-cache", "tests", "test", "__tests__", "mocks", "fixtures", "benchmarks", "docs", "vendor", "node_modules", "evals"}
 )
+DEFAULT_MAX_FILE_BYTES = 2 * 1024 * 1024
+DEFAULT_FILE_TIMEOUT_SEC = 5.0
+CACHE_SCHEMA_VERSION = "1.0"
 
 DEFAULT_TEST_FILE_GLOBS: tuple[str, ...] = (
     "*_test.js",
@@ -577,6 +582,107 @@ def _line_matches_diff(
 
 _JS_STATIC_ARG_RE = re.compile(r"""^(?:__dirname|__filename|['"][^'"${}\n]*['"])$""")
 _JS_REL_REDIR_RE = re.compile(r"""^\s*['"]/(?!/)[^'"${}\n]*['"]\s*$""")
+_C_STR_LIT_RE = re.compile(r'''^\s*(?:L|u8|u|U)?(?:"(?:\\.|[^"\\])*"\s*)+$''')
+_C_CAST_RE = re.compile(r"^\s*\(\s*[^()]+\s*\)\s*")
+_GO_STR_LIT_RE = re.compile(r'''^\s*(?:"(?:\\.|[^"\\])*"|`[^`]*`)\s*$''')
+_GO_STATIC_BASE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_UNBOUNDED_PCT_S_RE = re.compile(r"(?<!%)(?<!\d)%s")
+_C_SECRET_ARG_RE = re.compile(r"(?i)\b(?:hmac|mac|sig|signature|digest|token|pin|hash|tag|secret|key)\b")
+_C_ZERO_ARG_RE = re.compile(r"(?i)\b[A-Za-z0-9_]*(?:key|secret|pass|pwd|token|priv|seed)[A-Za-z0-9_]*\b")
+_C_SAFE_MUL_CONST_RE = re.compile(r"^\s*(?:sizeof\s*\([^()]*\)|\d+[uUlL]*)(?:\s*\*\s*(?:sizeof\s*\([^()]*\)|\d+[uUlL]*))*\s*$")
+
+
+def _extract_balanced_args(text: str, open_idx: int) -> tuple[str, int]:
+    """Return (inner_args, close_idx) for balanced '(' at open_idx, ignoring strings."""
+    depth = 0
+    in_str: str | None = None
+    escaped = False
+    n = len(text)
+    i = open_idx
+    while i < n:
+        ch = text[i]
+        if escaped:
+            escaped = False
+            i += 1
+            continue
+        if in_str is not None:
+            if ch == "\\" and in_str != "`":
+                escaped = True
+            elif ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in ('"', "'", "`"):
+            in_str = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_idx + 1 : i], i
+        i += 1
+    return text[open_idx + 1 :], n - 1
+
+
+def _split_call_args(args_str: str) -> list[str]:
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    in_str: str | None = None
+    escaped = False
+    for ch in args_str:
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            continue
+        if in_str is not None:
+            buf.append(ch)
+            if ch == "\\" and in_str != "`":
+                escaped = True
+            elif ch == in_str:
+                in_str = None
+            continue
+        if ch in ('"', "'", "`"):
+            in_str = ch
+            buf.append(ch)
+        elif ch in "([{":
+            depth += 1
+            buf.append(ch)
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            parts.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _extract_call_at_line(search_lines: list[str], line_no: int, call_re: re.Pattern[str]) -> tuple[str, list[str]] | None:
+    """Find call matching call_re on line_no and parse balanced args across up to 8 following lines."""
+    if not (1 <= line_no <= len(search_lines)):
+        return None
+    line_text = search_lines[line_no - 1]
+    m = call_re.search(line_text)
+    if not m:
+        return None
+    window = "\n".join(search_lines[line_no - 1 : min(len(search_lines), line_no + 8)])
+    open_idx = m.end() - 1
+    raw_args, _ = _extract_balanced_args(window, open_idx)
+    return m.group(0), _split_call_args(raw_args)
+
+
+def _strip_c_casts(expr: str) -> str:
+    cur = expr.strip()
+    while True:
+        nxt = _C_CAST_RE.sub("", cur, count=1)
+        if nxt == cur:
+            return cur
+        cur = nxt.strip()
 
 
 def _is_py_static_path_expr(node: ast.AST) -> bool:
@@ -595,6 +701,23 @@ def _is_py_static_path_expr(node: ast.AST) -> bool:
     return False
 
 
+_CTX_RULES = frozenset(
+    {
+        "WEB-SSRF-001",
+        "WEB-PATH-001",
+        "WEB-REDIR-001",
+        "SYS-PATH-001",
+        "SYS-C-CMD-001",
+        "CFFI-FMT-001",
+        "CFFI-CMD-001",
+        "CFFI-BUF-002",
+        "CFFI-ALLOC-001",
+        "CFFI-CRYPTO-001",
+        "CFFI-ZERO-001",
+    }
+)
+
+
 def _context_suppresses_hit(
     rule_id: str,
     rel: str,
@@ -602,11 +725,93 @@ def _context_suppresses_hit(
     raw_lines: list[str],
     raw_text: str,
     ast_cache: dict[str, tuple[ast.Module | None, set[int]]],
+    search_lines: list[str] | None = None,
 ) -> bool:
-    """AST/context check suppressing provably static/docstring hits for noisy web rules."""
-    if rule_id not in ("WEB-SSRF-001", "WEB-PATH-001", "WEB-REDIR-001"):
+    """AST/context check suppressing provably static/docstring/safe-arg hits for noisy web, Go, and C/C++ rules."""
+    if rule_id not in _CTX_RULES:
         return False
     low = rel.lower()
+    active_lines = search_lines if search_lines is not None else raw_lines
+
+    if rule_id == "SYS-PATH-001":
+        if low.endswith(".go"):
+            parsed = _extract_call_at_line(active_lines, line_no, re.compile(r"\b(?:filepath\.Join|os\.Open(?:File)?)\s*\("))
+            if parsed:
+                call_head, args = parsed
+                if call_head.startswith("filepath.Join"):
+                    if args and len(args) >= 2 and _GO_STATIC_BASE_RE.match(args[0]) and all(_GO_STR_LIT_RE.match(a) for a in args[1:]):
+                        return True
+                elif call_head.startswith("os.Open"):
+                    if args and _GO_STR_LIT_RE.match(args[0]):
+                        return True
+        elif low.endswith(".rs"):
+            parsed = _extract_call_at_line(active_lines, line_no, re.compile(r"\b(?:std::)?fs::File::open\s*\("))
+            if parsed:
+                _, args = parsed
+                if args and _GO_STR_LIT_RE.match(args[0]):
+                    return True
+        return False
+
+    if rule_id in ("CFFI-CMD-001", "SYS-C-CMD-001") and low.endswith((".c", ".h", ".cpp", ".cc", ".hpp")):
+        parsed = _extract_call_at_line(active_lines, line_no, re.compile(r"(?<![A-Za-z0-9_.])(?:system|popen|_popen)\s*\("))
+        if parsed and parsed[1] and _C_STR_LIT_RE.match(_strip_c_casts(parsed[1][0])):
+            return True
+        return False
+
+    if rule_id.startswith("CFFI-") and low.endswith((".c", ".h", ".cpp", ".cc", ".hpp")):
+        if rule_id == "CFFI-FMT-001":
+            line_text = active_lines[line_no - 1] if 0 <= line_no - 1 < len(active_lines) else ""
+            # Ignore function declarations/prototypes such as `int printf(const char *fmt, ...)`
+            if re.search(r"\b(?:printf|fprintf|snprintf|syslog)\s*\(\s*(?:const\s+)?(?:char|FILE|int)\b", line_text):
+                return True
+            parsed = _extract_call_at_line(active_lines, line_no, re.compile(r"(?<![A-Za-z0-9_.])(?:printf|fprintf|snprintf|syslog)\s*\("))
+            if not parsed:
+                return False
+            call_head, args = parsed
+            name = call_head.split("(", 1)[0].strip()
+            fmt_idx = {"printf": 0, "fprintf": 1, "syslog": 1, "snprintf": 2}.get(name, 0)
+            if fmt_idx < len(args):
+                fmt_arg = _strip_c_casts(args[fmt_idx]).strip()
+                if fmt_arg.startswith("(") and fmt_arg.endswith(")"):
+                    fmt_arg = fmt_arg[1:-1].strip()
+                if _C_STR_LIT_RE.match(fmt_arg):
+                    return True
+            return False
+        if rule_id == "CFFI-CMD-001":
+            parsed = _extract_call_at_line(active_lines, line_no, re.compile(r"(?<![A-Za-z0-9_.])(?:system|popen|_popen)\s*\("))
+            if parsed and parsed[1] and _C_STR_LIT_RE.match(_strip_c_casts(parsed[1][0])):
+                return True
+            return False
+        if rule_id == "CFFI-BUF-002":
+            parsed = _extract_call_at_line(active_lines, line_no, re.compile(r"(?<![A-Za-z0-9_.])(?:s?scanf|fscanf)\s*\("))
+            if not parsed:
+                return True
+            call_head, args = parsed
+            name = call_head.split("(", 1)[0].strip()
+            fmt_idx = 0 if name == "scanf" else 1
+            if fmt_idx >= len(args):
+                return True
+            fmt_arg = args[fmt_idx]
+            return not bool(_UNBOUNDED_PCT_S_RE.search(fmt_arg))
+        if rule_id == "CFFI-ALLOC-001":
+            parsed = _extract_call_at_line(active_lines, line_no, re.compile(r"(?<![A-Za-z0-9_.])(?:malloc|calloc|realloc)\s*\("))
+            if parsed and parsed[1]:
+                size_arg = parsed[1][1] if ("realloc" in parsed[0] and len(parsed[1]) >= 2) else parsed[1][0]
+                if _C_SAFE_MUL_CONST_RE.match(size_arg):
+                    return True
+            return False
+        if rule_id == "CFFI-CRYPTO-001":
+            parsed = _extract_call_at_line(active_lines, line_no, re.compile(r"(?i)(?<![A-Za-z0-9_.])(?:memcmp|strncmp)\s*\("))
+            if parsed and len(parsed[1]) >= 2:
+                return not (_C_SECRET_ARG_RE.search(parsed[1][0]) or _C_SECRET_ARG_RE.search(parsed[1][1]))
+            return False
+        if rule_id == "CFFI-ZERO-001":
+            parsed = _extract_call_at_line(active_lines, line_no, re.compile(r"(?i)(?<![A-Za-z0-9_.])memset\s*\("))
+            if parsed and parsed[1]:
+                return not bool(_C_ZERO_ARG_RE.search(parsed[1][0]))
+            return False
+        return False
+
     if low.endswith(".py"):
         if rel not in ast_cache:
             try:
@@ -643,7 +848,7 @@ def _context_suppresses_hit(
         return False
 
     if low.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
-        line_text = raw_lines[line_no - 1] if 0 <= line_no - 1 < len(raw_lines) else ""
+        line_text = active_lines[line_no - 1] if 0 <= line_no - 1 < len(active_lines) else ""
         if rule_id == "WEB-PATH-001":
             m = re.search(r"\bpath\.join\s*\(([^()]+)\)", line_text)
             if m:
@@ -657,6 +862,39 @@ def _context_suppresses_hit(
     return False
 
 
+def _rules_digest(rules: list[dict[str, Any]]) -> str:
+    h = hashlib.sha256()
+    for r in sorted(rules, key=lambda x: x["id"]):
+        h.update(f"{r['id']}|{r['pattern']}|{r.get('exclude_guard') or ''}|{r.get('default_severity', '')}\n".encode("utf-8"))
+    return h.hexdigest()[:16]
+
+
+def _load_scan_cache(cache_dir: Path | None) -> dict[str, Any]:
+    if cache_dir is None:
+        return {}
+    cfile = cache_dir / "scan-cache.json"
+    if not cfile.is_file():
+        return {}
+    try:
+        data = json.loads(cfile.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("schema_version") == CACHE_SCHEMA_VERSION and isinstance(data.get("files"), dict):
+            return data
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {}
+
+
+def _save_scan_cache(cache_dir: Path | None, rules_sig: str, files_map: dict[str, Any]) -> None:
+    if cache_dir is None:
+        return
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        payload = {"schema_version": CACHE_SCHEMA_VERSION, "rules_digest": rules_sig, "files": files_map}
+        (cache_dir / "scan-cache.json").write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def scan_repo(
     repo: Path,
     repo_name: str,
@@ -668,39 +906,57 @@ def scan_repo(
     diff_lines: dict[str, set[int]] | None = None,
     suppressed_out: list[dict[str, Any]] | None = None,
     matched_baseline_out: set[str] | None = None,
+    *,
+    jobs: int = 1,
+    cache_dir: Path | None = None,
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    file_timeout: float = DEFAULT_FILE_TIMEOUT_SEC,
+    telemetry_out: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    candidates: list[dict[str, Any]] = []
-    suppressed = 0
-    seen_card_keys: set[tuple[str, str, int]] = set()
+    t_start = time.monotonic()
     active_baseline = baseline_fps or set()
-    ast_cache: dict[str, tuple[ast.Module | None, set[int]]] = {}
+    rules_sig = _rules_digest(rules)
+    can_cache = cache_dir is not None and diff_lines is None
+    loaded_cache = _load_scan_cache(cache_dir) if can_cache else {}
+    cached_files_in: dict[str, Any] = (
+        loaded_cache.get("files", {}) if loaded_cache.get("rules_digest") == rules_sig else {}
+    )
+    cached_files_out: dict[str, Any] = {}
 
-    def _record_suppression(rule_id: str, rel: str, line_no: int, stype: str, reason: str) -> None:
-        nonlocal suppressed
-        suppressed += 1
-        if suppressed_out is not None:
-            suppressed_out.append(
-                {
-                    "rule_id": rule_id,
-                    "file": rel,
-                    "line": line_no,
-                    "suppression_type": stype,
-                    "reason": reason,
-                }
-            )
-
-    for rel in rel_files:
+    def _scan_one_file(rel: str) -> tuple[list[dict[str, Any]], list[tuple[str, str, int, str, str]], set[str], dict[str, Any]]:
+        f_start = time.monotonic()
+        meta: dict[str, Any] = {
+            "file": rel,
+            "elapsed_ms": 0.0,
+            "size_bytes": 0,
+            "rule_ms": {},
+            "cache_hit": False,
+            "skipped_oversized": False,
+            "timed_out": False,
+            "raw_hits": None,
+        }
         if not include_tests and _matches_any_glob(rel, DEFAULT_TEST_FILE_GLOBS):
-            continue
+            return [], [], set(), meta
         if diff_lines is not None and not diff_lines.get(rel):
-            continue
+            return [], [], set(), meta
         full = (repo / rel).resolve()
         try:
             full.relative_to(repo)
         except ValueError:
-            continue
-        if not full.is_file() or _is_binary(full):
-            continue
+            return [], [], set(), meta
+        if not full.is_file():
+            return [], [], set(), meta
+        try:
+            size_bytes = full.stat().st_size
+        except OSError:
+            return [], [], set(), meta
+        meta["size_bytes"] = size_bytes
+        if max_file_bytes > 0 and size_bytes > max_file_bytes:
+            meta["skipped_oversized"] = True
+            meta["elapsed_ms"] = (time.monotonic() - f_start) * 1000.0
+            return [], [], set(), meta
+        if _is_binary(full):
+            return [], [], set(), meta
 
         applicable = [
             r
@@ -709,216 +965,290 @@ def scan_repo(
             and not _matches_any_glob(rel, r.get("exclude_globs", []))
         ]
         if not applicable:
-            continue
+            return [], [], set(), meta
 
         try:
-            raw_text = full.read_text(encoding="utf-8", errors="replace")
+            raw_bytes = full.read_bytes()
         except OSError:
-            continue
+            return [], [], set(), meta
+        file_hash = hashlib.sha256(raw_bytes).hexdigest()
 
-        name_low = rel.rsplit("/", 1)[-1].lower()
-        suffix = Path(rel).suffix.lower()
-        is_config = suffix in CONFIG_EXTENSIONS or name_low.startswith("dockerfile")
-        searchable = raw_text if is_config else strip_comments_preserve_lines(raw_text, rel)
-        raw_lines = raw_text.splitlines()
-        search_lines = searchable.splitlines()
+        raw_hits: list[dict[str, Any]]
+        if can_cache and rel in cached_files_in and cached_files_in[rel].get("sha256") == file_hash:
+            meta["cache_hit"] = True
+            raw_hits = list(cached_files_in[rel].get("hits", []))
+            cached_files_out[rel] = cached_files_in[rel]
+        else:
+            raw_text = raw_bytes.decode("utf-8", errors="replace")
+            name_low = rel.rsplit("/", 1)[-1].lower()
+            suffix = Path(rel).suffix.lower()
+            is_config = suffix in CONFIG_EXTENSIONS or name_low.startswith("dockerfile")
+            searchable = raw_text if is_config else strip_comments_preserve_lines(raw_text, rel)
+            raw_lines = raw_text.splitlines()
+            search_lines = searchable.splitlines()
+            ast_cache: dict[str, tuple[ast.Module | None, set[int]]] = {}
+            raw_hits = []
+            seen_keys: set[tuple[str, int]] = set()
 
-        for rule in applicable:
-            guard_re = rule["_guard_re"]
-            rule_raw = rule["id"] in RAW_SCAN_RULE_IDS
-            if rule_raw:
-                active_text = raw_text
-                # Ignore a single legitimate UTF-8 BOM at byte offset 0 / line 1 col 1.
-                if rule["id"] == "AGENT-UNI-001" and active_text.startswith("\ufeff"):
-                    active_text = " " + active_text[1:]
-                active_lines = active_text.splitlines()
-            else:
-                active_text = searchable
-                active_lines = search_lines
+            for rule in applicable:
+                if file_timeout > 0 and (time.monotonic() - f_start) > file_timeout:
+                    meta["timed_out"] = True
+                    break
+                r_start = time.monotonic()
+                guard_re = rule["_guard_re"]
+                rule_raw = rule["id"] in RAW_SCAN_RULE_IDS
+                if rule_raw:
+                    active_text = raw_text
+                    if rule["id"] == "AGENT-UNI-001" and active_text.startswith("\ufeff"):
+                        active_text = " " + active_text[1:]
+                    active_lines = active_text.splitlines()
+                else:
+                    active_text = searchable
+                    active_lines = search_lines
 
-            if rule["id"] == "IAC-DOCKER-ROOT-001":
-                if guard_re is not None and guard_re.search(raw_text) is not None:
-                    continue
-                match = rule["_re"].search(raw_text)
-                if match is None:
-                    continue
-                line_no = raw_text.count("\n", 0, match.start()) + 1
-                if not _line_matches_diff(diff_lines, rel, line_no, line_no):
-                    continue
-                inline_reason = _check_inline_suppression(raw_lines, line_no, rule["id"])
-                if inline_reason is not None:
-                    _record_suppression(rule["id"], rel, line_no, "inline", inline_reason)
-                    continue
-                line_text = raw_lines[line_no - 1] if 0 <= line_no - 1 < len(raw_lines) else ""
-                fp_v1 = compute_fp_v1(rule["id"], rel, line_text)
-                if fp_v1 in active_baseline:
-                    if matched_baseline_out is not None:
-                        matched_baseline_out.add(fp_v1)
-                    _record_suppression(rule["id"], rel, line_no, "baseline", "matched baseline fp_v1")
-                    continue
-                fp = f"{rel}:{rule['id']}"
-                if fp in known_fps:
-                    _record_suppression(rule["id"], rel, line_no, "known", "matched known-findings.json")
-                    continue
-                snippet_hash = hashlib.sha256(" ".join(line_text.strip().split()).encode("utf-8")).hexdigest()[:16]
-                candidates.append(
-                    {
-                        "card_id": f"CARD-{len(candidates) + 1:04d}",
-                        "repo": repo_name,
-                        "rule_id": rule["id"],
-                        "pack": rule["_pack"],
-                        "title": rule["title"],
-                        "category": rule["category"],
-                        "severity": rule["default_severity"],
-                        "file": rel,
-                        "line_start": line_no,
-                        "line_end": line_no,
-                        "symbol": None,
-                        "snippet": _make_snippet(raw_lines, line_no - 1),
-                        "fingerprint": fp,
-                        "fp_v1": fp_v1,
-                        "snippet_hash": snippet_hash,
-                        "capability_provides": list(rule.get("capability_provides", [])),
-                        "capability_requires": list(rule.get("capability_requires", [])),
-                        "triage_questions": list(rule.get("triage_questions", [])),
-                        "remediation_hint": rule.get("remediation_hint", ""),
-                        "cwe": rule.get("cwe", ""),
-                        "owasp": rule.get("owasp", ""),
-                        "owasp_agentic": rule.get("owasp_agentic", ""),
-                        "confidence": rule.get("confidence", "low"),
-                    }
-                )
-                continue
-
-            if rule.get("multiline"):
-                for match in rule["_re"].finditer(active_text):
-                    line_start = active_text.count("\n", 0, match.start()) + 1
-                    end_pos = max(match.start(), match.end() - 1)
-                    line_end = max(line_start, active_text.count("\n", 0, end_pos) + 1)
-                    if not _line_matches_diff(diff_lines, rel, line_start, line_end):
-                        continue
-                    if guard_re is not None:
-                        win_start = max(0, line_start - 13)
-                        win_end = min(len(active_lines), line_end + 12)
-                        window_text = "\n".join(active_lines[win_start:win_end])
-                        if guard_re.search(window_text) is not None:
+                if rule["id"] == "IAC-DOCKER-ROOT-001":
+                    if not (guard_re is not None and guard_re.search(raw_text) is not None):
+                        match = rule["_re"].search(raw_text)
+                        if match is not None:
+                            line_no = raw_text.count("\n", 0, match.start()) + 1
+                            line_text = raw_lines[line_no - 1] if 0 <= line_no - 1 < len(raw_lines) else ""
+                            raw_hits.append(
+                                {
+                                    "rule_id": rule["id"],
+                                    "pack": rule["_pack"],
+                                    "title": rule["title"],
+                                    "category": rule["category"],
+                                    "severity": rule["default_severity"],
+                                    "line_start": line_no,
+                                    "line_end": line_no,
+                                    "symbol": None,
+                                    "line_text": line_text,
+                                    "fp_legacy": f"{rel}:{rule['id']}",
+                                    "snippet": _make_snippet(raw_lines, line_no - 1),
+                                    "capability_provides": list(rule.get("capability_provides", [])),
+                                    "capability_requires": list(rule.get("capability_requires", [])),
+                                    "triage_questions": list(rule.get("triage_questions", [])),
+                                    "remediation_hint": rule.get("remediation_hint", ""),
+                                    "cwe": rule.get("cwe", ""),
+                                    "owasp": rule.get("owasp", ""),
+                                    "owasp_agentic": rule.get("owasp_agentic", ""),
+                                    "confidence": rule.get("confidence", "low"),
+                                }
+                            )
+                elif rule.get("multiline"):
+                    for match in rule["_re"].finditer(active_text):
+                        line_start = active_text.count("\n", 0, match.start()) + 1
+                        end_pos = max(match.start(), match.end() - 1)
+                        line_end = max(line_start, active_text.count("\n", 0, end_pos) + 1)
+                        if guard_re is not None:
+                            win_start = max(0, line_start - 13)
+                            win_end = min(len(active_lines), line_end + 12)
+                            window_text = "\n".join(active_lines[win_start:win_end])
+                            if guard_re.search(window_text) is not None:
+                                continue
+                        dedup_key = (rule["id"], line_start)
+                        if dedup_key in seen_keys:
                             continue
-                    dedup_key = (rule["id"], rel, line_start)
-                    if dedup_key in seen_card_keys:
-                        continue
-                    seen_card_keys.add(dedup_key)
-                    inline_reason = _check_inline_suppression(raw_lines, line_start, rule["id"])
-                    if inline_reason is not None:
-                        _record_suppression(rule["id"], rel, line_start, "inline", inline_reason)
-                        continue
-                    line_text = raw_lines[line_start - 1] if 0 <= line_start - 1 < len(raw_lines) else ""
-                    fp_v1 = compute_fp_v1(rule["id"], rel, line_text)
-                    if fp_v1 in active_baseline:
-                        if matched_baseline_out is not None:
-                            matched_baseline_out.add(fp_v1)
-                        _record_suppression(rule["id"], rel, line_start, "baseline", "matched baseline fp_v1")
-                        continue
-                    symbol = _find_symbol(raw_lines, line_start - 1) if not is_config else None
-                    fp = f"{rel}:{rule['id']}:{symbol or line_start}"
-                    if fp in known_fps:
-                        _record_suppression(rule["id"], rel, line_start, "known", "matched known-findings.json")
-                        continue
-                    snippet_hash = hashlib.sha256(" ".join(line_text.strip().split()).encode("utf-8")).hexdigest()[:16]
-                    candidates.append(
-                        {
-                            "card_id": f"CARD-{len(candidates) + 1:04d}",
-                            "repo": repo_name,
-                            "rule_id": rule["id"],
-                            "pack": rule["_pack"],
-                            "title": rule["title"],
-                            "category": rule["category"],
-                            "severity": rule["default_severity"],
-                            "file": rel,
-                            "line_start": line_start,
-                            "line_end": line_end,
-                            "symbol": symbol,
-                            "snippet": _make_snippet(raw_lines, line_start - 1),
-                            "fingerprint": fp,
-                            "fp_v1": fp_v1,
-                            "snippet_hash": snippet_hash,
-                            "capability_provides": list(rule.get("capability_provides", [])),
-                            "capability_requires": list(rule.get("capability_requires", [])),
-                            "triage_questions": list(rule.get("triage_questions", [])),
-                            "remediation_hint": rule.get("remediation_hint", ""),
-                            "cwe": rule.get("cwe", ""),
-                            "owasp_agentic": rule.get("owasp_agentic", ""),
-                        }
-                    )
+                        seen_keys.add(dedup_key)
+                        line_text = raw_lines[line_start - 1] if 0 <= line_start - 1 < len(raw_lines) else ""
+                        symbol = _find_symbol(raw_lines, line_start - 1) if not is_config else None
+                        raw_hits.append(
+                            {
+                                "rule_id": rule["id"],
+                                "pack": rule["_pack"],
+                                "title": rule["title"],
+                                "category": rule["category"],
+                                "severity": rule["default_severity"],
+                                "line_start": line_start,
+                                "line_end": line_end,
+                                "symbol": symbol,
+                                "line_text": line_text,
+                                "fp_legacy": f"{rel}:{rule['id']}:{symbol or line_start}",
+                                "snippet": _make_snippet(raw_lines, line_start - 1),
+                                "capability_provides": list(rule.get("capability_provides", [])),
+                                "capability_requires": list(rule.get("capability_requires", [])),
+                                "triage_questions": list(rule.get("triage_questions", [])),
+                                "remediation_hint": rule.get("remediation_hint", ""),
+                                "cwe": rule.get("cwe", ""),
+                                "owasp": rule.get("owasp", ""),
+                                "owasp_agentic": rule.get("owasp_agentic", ""),
+                                "confidence": rule.get("confidence", "low"),
+                            }
+                        )
+                else:
+                    for idx, sline in enumerate(active_lines):
+                        line_no = idx + 1
+                        if rule["_re"].search(sline) is None:
+                            continue
+                        if guard_re is not None:
+                            win_start = max(0, idx - 12)
+                            win_end = min(len(active_lines), idx + 13)
+                            window_text = "\n".join(active_lines[win_start:win_end])
+                            if guard_re.search(window_text) is not None:
+                                continue
+                        if _context_suppresses_hit(rule["id"], rel, line_no, raw_lines, raw_text, ast_cache, active_lines):
+                            continue
+                        dedup_key = (rule["id"], line_no)
+                        if dedup_key in seen_keys:
+                            continue
+                        seen_keys.add(dedup_key)
+                        line_text = raw_lines[idx] if 0 <= idx < len(raw_lines) else ""
+                        symbol = _find_symbol(raw_lines, idx) if not is_config else None
+                        raw_hits.append(
+                            {
+                                "rule_id": rule["id"],
+                                "pack": rule["_pack"],
+                                "title": rule["title"],
+                                "category": rule["category"],
+                                "severity": rule["default_severity"],
+                                "line_start": line_no,
+                                "line_end": line_no,
+                                "symbol": symbol,
+                                "line_text": line_text,
+                                "fp_legacy": f"{rel}:{rule['id']}:{symbol or line_no}",
+                                "snippet": _make_snippet(raw_lines, idx),
+                                "capability_provides": list(rule.get("capability_provides", [])),
+                                "capability_requires": list(rule.get("capability_requires", [])),
+                                "triage_questions": list(rule.get("triage_questions", [])),
+                                "remediation_hint": rule.get("remediation_hint", ""),
+                                "cwe": rule.get("cwe", ""),
+                                "owasp": rule.get("owasp", ""),
+                                "owasp_agentic": rule.get("owasp_agentic", ""),
+                                "confidence": rule.get("confidence", "low"),
+                            }
+                        )
+                r_ms = (time.monotonic() - r_start) * 1000.0
+                if r_ms > 0.0:
+                    meta["rule_ms"][rule["id"]] = meta["rule_ms"].get(rule["id"], 0.0) + r_ms
+            if can_cache and not meta["timed_out"]:
+                cached_files_out[rel] = {"sha256": file_hash, "hits": raw_hits}
+
+        # Apply diff, inline ignore, baseline, and known suppression filters
+        file_cands: list[dict[str, Any]] = []
+        file_supp: list[tuple[str, str, int, str, str]] = []
+        file_matched_base: set[str] = set()
+        raw_lines_lazy: list[str] | None = None
+        for hit in raw_hits:
+            ls, le = int(hit["line_start"]), int(hit["line_end"])
+            if not _line_matches_diff(diff_lines, rel, ls, le):
                 continue
+            if raw_lines_lazy is None:
+                raw_lines_lazy = raw_bytes.decode("utf-8", errors="replace").splitlines()
+            inline_reason = _check_inline_suppression(raw_lines_lazy, ls, hit["rule_id"])
+            if inline_reason is not None:
+                file_supp.append((hit["rule_id"], rel, ls, "inline", inline_reason))
+                continue
+            line_text = hit.get("line_text", "")
+            fp_v1 = compute_fp_v1(hit["rule_id"], rel, line_text)
+            if fp_v1 in active_baseline:
+                file_matched_base.add(fp_v1)
+                file_supp.append((hit["rule_id"], rel, ls, "baseline", "matched baseline fp_v1"))
+                continue
+            fp = hit["fp_legacy"]
+            if fp in known_fps:
+                file_supp.append((hit["rule_id"], rel, ls, "known", "matched known-findings.json"))
+                continue
+            snippet_hash = hashlib.sha256(" ".join(line_text.strip().split()).encode("utf-8")).hexdigest()[:16]
+            file_cands.append(
+                {
+                    "card_id": "",
+                    "repo": repo_name,
+                    "rule_id": hit["rule_id"],
+                    "pack": hit["pack"],
+                    "title": hit["title"],
+                    "category": hit["category"],
+                    "severity": hit["severity"],
+                    "file": rel,
+                    "line_start": ls,
+                    "line_end": le,
+                    "symbol": hit["symbol"],
+                    "snippet": hit["snippet"],
+                    "fingerprint": fp,
+                    "fp_v1": fp_v1,
+                    "snippet_hash": snippet_hash,
+                    "capability_provides": hit["capability_provides"],
+                    "capability_requires": hit["capability_requires"],
+                    "triage_questions": hit["triage_questions"],
+                    "remediation_hint": hit["remediation_hint"],
+                    "cwe": hit.get("cwe", ""),
+                    "owasp": hit.get("owasp", ""),
+                    "owasp_agentic": hit.get("owasp_agentic", ""),
+                    "confidence": hit.get("confidence", "low"),
+                }
+            )
+        meta["elapsed_ms"] = (time.monotonic() - f_start) * 1000.0
+        return file_cands, file_supp, file_matched_base, meta
 
-            for idx, sline in enumerate(active_lines):
-                line_no = idx + 1
-                if not _line_matches_diff(diff_lines, rel, line_no, line_no):
-                    continue
-                if rule["_re"].search(sline) is None:
-                    continue
-                if guard_re is not None:
-                    win_start = max(0, idx - 12)
-                    win_end = min(len(active_lines), idx + 13)
-                    window_text = "\n".join(active_lines[win_start:win_end])
-                    if guard_re.search(window_text) is not None:
-                        continue
+    worker_count = (os.cpu_count() or 1) if jobs == 0 else max(1, int(jobs))
+    if worker_count > 1 and len(rel_files) > 1:
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            per_file_results = list(pool.map(_scan_one_file, rel_files))
+    else:
+        per_file_results = [_scan_one_file(rel) for rel in rel_files]
 
-                if _context_suppresses_hit(rule["id"], rel, line_no, raw_lines, raw_text, ast_cache):
-                    continue
+    candidates: list[dict[str, Any]] = []
+    suppressed = 0
+    file_timings: list[dict[str, Any]] = []
+    rule_totals: dict[str, float] = {}
+    cache_hits = 0
+    cache_misses = 0
+    oversized_files: list[str] = []
+    timed_out_files: list[str] = []
+    total_bytes = 0
 
-                dedup_key = (rule["id"], rel, line_no)
-                if dedup_key in seen_card_keys:
-                    continue
-                seen_card_keys.add(dedup_key)
-
-                inline_reason = _check_inline_suppression(raw_lines, line_no, rule["id"])
-                if inline_reason is not None:
-                    _record_suppression(rule["id"], rel, line_no, "inline", inline_reason)
-                    continue
-
-                line_text = raw_lines[idx] if 0 <= idx < len(raw_lines) else ""
-                fp_v1 = compute_fp_v1(rule["id"], rel, line_text)
-                if fp_v1 in active_baseline:
-                    if matched_baseline_out is not None:
-                        matched_baseline_out.add(fp_v1)
-                    _record_suppression(rule["id"], rel, line_no, "baseline", "matched baseline fp_v1")
-                    continue
-
-                symbol = _find_symbol(raw_lines, idx) if not is_config else None
-                fp = f"{rel}:{rule['id']}:{symbol or line_no}"
-                if fp in known_fps:
-                    _record_suppression(rule["id"], rel, line_no, "known", "matched known-findings.json")
-                    continue
-
-                snippet_hash = hashlib.sha256(" ".join(line_text.strip().split()).encode("utf-8")).hexdigest()[:16]
-                candidates.append(
-                    {
-                        "card_id": f"CARD-{len(candidates) + 1:04d}",
-                        "repo": repo_name,
-                        "rule_id": rule["id"],
-                        "pack": rule["_pack"],
-                        "title": rule["title"],
-                        "category": rule["category"],
-                        "severity": rule["default_severity"],
-                        "file": rel,
-                        "line_start": line_no,
-                        "line_end": line_no,
-                        "symbol": symbol,
-                        "snippet": _make_snippet(raw_lines, idx),
-                        "fingerprint": fp,
-                        "fp_v1": fp_v1,
-                        "snippet_hash": snippet_hash,
-                        "capability_provides": list(rule.get("capability_provides", [])),
-                        "capability_requires": list(rule.get("capability_requires", [])),
-                        "triage_questions": list(rule.get("triage_questions", [])),
-                        "remediation_hint": rule.get("remediation_hint", ""),
-                        "cwe": rule.get("cwe", ""),
-                        "owasp": rule.get("owasp", ""),
-                        "owasp_agentic": rule.get("owasp_agentic", ""),
-                        "confidence": rule.get("confidence", "low"),
-                    }
+    for file_cands, file_supp, file_matched_base, meta in per_file_results:
+        for item in file_cands:
+            item["card_id"] = f"CARD-{len(candidates) + 1:04d}"
+            candidates.append(item)
+        for rule_id, rel, ls, stype, reason in file_supp:
+            suppressed += 1
+            if suppressed_out is not None:
+                suppressed_out.append(
+                    {"rule_id": rule_id, "file": rel, "line": ls, "suppression_type": stype, "reason": reason}
                 )
+        if matched_baseline_out is not None:
+            matched_baseline_out.update(file_matched_base)
+        total_bytes += int(meta["size_bytes"])
+        if meta["cache_hit"]:
+            cache_hits += 1
+        elif meta["size_bytes"] > 0 and not meta["skipped_oversized"]:
+            cache_misses += 1
+        if meta["skipped_oversized"]:
+            oversized_files.append(meta["file"])
+        if meta["timed_out"]:
+            timed_out_files.append(meta["file"])
+        if meta["elapsed_ms"] > 0:
+            file_timings.append({"file": meta["file"], "elapsed_ms": round(meta["elapsed_ms"], 2), "size_bytes": meta["size_bytes"], "cache_hit": meta["cache_hit"]})
+        for rid, ms in meta["rule_ms"].items():
+            rule_totals[rid] = rule_totals.get(rid, 0.0) + ms
+
+    if can_cache:
+        _save_scan_cache(cache_dir, rules_sig, cached_files_out)
+
+    if telemetry_out is not None:
+        total_ms = (time.monotonic() - t_start) * 1000.0
+        file_timings.sort(key=lambda x: x["elapsed_ms"], reverse=True)
+        slowest_rules = sorted(
+            ({"rule_id": k, "elapsed_ms": round(v, 2)} for k, v in rule_totals.items()),
+            key=lambda x: x["elapsed_ms"],
+            reverse=True,
+        )
+        telemetry_out.update(
+            {
+                "total_ms": round(total_ms, 2),
+                "jobs": worker_count,
+                "total_bytes": total_bytes,
+                "cache_enabled": can_cache,
+                "cache_hits": cache_hits,
+                "cache_misses": cache_misses,
+                "skipped_oversized_count": len(oversized_files),
+                "skipped_oversized": oversized_files[:20],
+                "timed_out_count": len(timed_out_files),
+                "timed_out_files": timed_out_files[:20],
+                "slowest_files": file_timings[:10],
+                "slowest_rules": slowest_rules[:10],
+            }
+        )
 
     return candidates, suppressed
 
@@ -991,6 +1321,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan", help="Optional audit-plan.json used when --packs auto.")
     parser.add_argument("--policy", help="Optional .appsec.toml policy file (auto-loads <repo>/.appsec.toml if present).")
     parser.add_argument("--include-tests", action="store_true", help="Include test/spec files skipped by default.")
+    parser.add_argument("--jobs", type=int, default=1, help="Parallel worker threads (0 = auto CPU count, default: 1).")
+    parser.add_argument("--cache", action="store_true", help="Enable incremental hash cache under <repo>/.appsec-cache/.")
+    parser.add_argument("--cache-dir", default="", help="Custom incremental cache directory (implies --cache).")
+    parser.add_argument("--no-cache", action="store_true", help="Disable incremental cache even if --cache is passed.")
+    parser.add_argument("--max-file-bytes", type=int, default=DEFAULT_MAX_FILE_BYTES, help="Skip files larger than N bytes (default: 2097152).")
+    parser.add_argument("--file-timeout", type=float, default=DEFAULT_FILE_TIMEOUT_SEC, help="Per-file timeout budget in seconds (default: 5.0).")
+    parser.add_argument("--timings", action="store_true", help="Print slowest files, slowest rules, and cache/size telemetry.")
     parser.add_argument("--out", required=True, help="Output path for candidates JSON.")
     parser.add_argument("--emit-cards", help="Optional path to write triage-cards.json array.")
     parser.add_argument("--emit-findings", help="Optional path to write schema-valid findings JSON array.")
@@ -1030,6 +1367,13 @@ def main(argv: list[str] | None = None) -> int:
         if policy["custom_rules"]:
             rules.extend(policy["custom_rules"])
         matched_baseline_fps: set[str] = set()
+        telemetry: dict[str, Any] = {}
+        resolved_cache_dir: Path | None = None
+        if not args.no_cache:
+            if args.cache_dir:
+                resolved_cache_dir = Path(args.cache_dir).resolve()
+            elif args.cache:
+                resolved_cache_dir = (repo / ".appsec-cache").resolve()
         candidates, suppressed = scan_repo(
             repo,
             repo_name,
@@ -1041,6 +1385,11 @@ def main(argv: list[str] | None = None) -> int:
             diff_lines=diff_lines,
             suppressed_out=suppressed_list,
             matched_baseline_out=matched_baseline_fps,
+            jobs=int(args.jobs),
+            cache_dir=resolved_cache_dir,
+            max_file_bytes=int(args.max_file_bytes),
+            file_timeout=float(args.file_timeout),
+            telemetry_out=telemetry,
         )
         if args.prune_baseline and args.baseline:
             bp = Path(args.baseline).resolve()
@@ -1088,6 +1437,7 @@ def main(argv: list[str] | None = None) -> int:
         "expired_baseline": expired_baseline,
         "candidate_count": len(candidates),
         "candidates": candidates,
+        "timings": telemetry,
     }
     out_path = Path(args.out).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1109,6 +1459,16 @@ def main(argv: list[str] | None = None) -> int:
         f"SCANNED: files={len(rel_files)} rules={len(rules)} "
         f"candidates={len(candidates)} suppressed={suppressed} out={out_path}"
     )
+    if args.timings and telemetry:
+        print(
+            f"TIMINGS: total_ms={telemetry['total_ms']} jobs={telemetry['jobs']} bytes={telemetry['total_bytes']} "
+            f"cache_hits={telemetry['cache_hits']} cache_misses={telemetry['cache_misses']} "
+            f"oversized={telemetry['skipped_oversized_count']} timed_out={telemetry['timed_out_count']}"
+        )
+        for sf in telemetry["slowest_files"][:5]:
+            print(f"  slow_file: {sf['elapsed_ms']:>7.2f}ms  {sf['size_bytes']:>8}B  hit={sf['cache_hit']}  {sf['file']}")
+        for sr in telemetry["slowest_rules"][:5]:
+            print(f"  slow_rule: {sr['elapsed_ms']:>7.2f}ms  {sr['rule_id']}")
 
     effective_fail_on = args.fail_on if args.fail_on is not None else (policy["scan"]["fail_on"] or "none")
     if effective_fail_on != "none":
