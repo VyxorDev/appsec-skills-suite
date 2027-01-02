@@ -72,9 +72,13 @@ def _make_finding(
 
 
 def _fetch_headers(url: str, method: str, timeout: float, extra_headers: dict[str, str] | None = None) -> tuple[int, list[tuple[str, str]]]:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"Refusing non-http(s) URL in passive probe: {url!r}")
     req = urllib.request.Request(url, method=method, headers=extra_headers or {})
-    ctx = ssl.create_default_context() if url.lower().startswith("https://") else None
+    ctx = ssl.create_default_context() if parsed.scheme == "https" else None
     try:
+        # appsec-ignore: WEB-SSRF-001 -- reason: scheme restricted to http/https and host gated by loopback/--authorized
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
             return int(resp.status), list(resp.headers.items())
     except urllib.error.HTTPError as err:

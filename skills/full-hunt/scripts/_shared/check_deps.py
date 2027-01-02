@@ -10,6 +10,7 @@ import re
 import sys
 import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -300,16 +301,24 @@ def _parse_go_mod(path: Path) -> list[tuple[str, str]]:
     return deps
 
 
+ALLOWED_REGISTRY_HOSTS: frozenset[str] = frozenset({"pypi.org", "registry.npmjs.org"})
+
+
 def _check_registry_exists(ecosystem: str, pkg: str, timeout: float = 5.0) -> bool | None:
     """Return True if exists, False if HTTP 404, None on transient/network error."""
+    safe_pkg = urllib.parse.quote(pkg, safe="@")
     if ecosystem == "pypi":
-        url = f"https://pypi.org/pypi/{pkg}/json"
+        url = f"https://pypi.org/pypi/{safe_pkg}/json"
     elif ecosystem == "npm":
-        url = f"https://registry.npmjs.org/{pkg}"
+        url = f"https://registry.npmjs.org/{safe_pkg}"
     else:
         return None
-    req = urllib.request.Request(url, method="GET", headers={"User-Agent": "appsec-skills-suite/2.3.0"})
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in ALLOWED_REGISTRY_HOSTS:
+        raise ValueError(f"Blocked non-allowlisted registry URL: {url!r}")
+    req = urllib.request.Request(url, method="GET", headers={"User-Agent": "appsec-skills-suite/2.8.0"})
     try:
+        # appsec-ignore: WEB-SSRF-001 -- reason: https enforced with pinned pypi.org/registry.npmjs.org host allowlist
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return 200 <= resp.status < 300
     except urllib.error.HTTPError as exc:
