@@ -218,6 +218,46 @@ def check_sarif(audit_dir: Path) -> int:
     return _pass("sarif", f"{len(sarif_files)} valid SARIF 2.1.0 file(s)")
 
 
+def check_posture(audit_dir: Path, framework: str = "owasp-agentic-2026") -> int:
+    matrix_file = audit_dir / "posture-matrix.json"
+    if not matrix_file.is_file():
+        return _fail(
+            "posture",
+            "missing posture-matrix.json",
+            f'python shared/map_frameworks.py --repo "{audit_dir}/worktree" --framework {framework} --out-json "{matrix_file}"',
+        )
+    try:
+        matrix = _load_json(matrix_file)
+    except (OSError, json.JSONDecodeError) as exc:
+        return _fail("posture", f"invalid JSON in posture-matrix.json: {exc}", "re-run map_frameworks.py")
+
+    max_crit = 0
+    policy_path = audit_dir / ".appsec.toml"
+    if policy_path.is_file():
+        try:
+            script_dir = str(REPO_ROOT / "shared")
+            if script_dir not in sys.path:
+                sys.path.insert(0, script_dir)
+            from policy_loader import load_policy  # noqa: E402
+
+            max_crit = int(load_policy(policy_path).get("posture", {}).get("max_unmitigated_critical", 0))
+        except (ValueError, OSError):
+            max_crit = 0
+
+    summary = matrix.get("summary", {}) if isinstance(matrix, dict) else {}
+    unmit_crit = int(summary.get("unmitigated_critical", 0))
+    if unmit_crit > max_crit:
+        return _fail(
+            "posture",
+            f"{unmit_crit} unmitigated critical finding(s) exceed policy limit {max_crit}",
+            f'python shared/map_frameworks.py --repo "{audit_dir}/worktree" --framework {framework} --out-md "{audit_dir}/posture-matrix.md"',
+        )
+    return _pass(
+        "posture",
+        f"framework={framework} status={matrix.get('overall_status', 'unknown')} critical={unmit_crit}/{max_crit}",
+    )
+
+
 STAGE_HANDLERS = {
     "prep": check_prep,
     "scan": check_scan,
@@ -225,6 +265,7 @@ STAGE_HANDLERS = {
     "chain": check_chain,
     "scrub": check_scrub,
     "sarif": check_sarif,
+    "posture": check_posture,
 }
 
 
@@ -232,11 +273,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Enforce deterministic audit stage gates.")
     parser.add_argument("--stage", required=True, choices=list(STAGE_HANDLERS))
     parser.add_argument("--dir", required=True, help="Audit session directory.")
+    parser.add_argument("--framework", default="owasp-agentic-2026", help="Framework label for --stage posture.")
     args = parser.parse_args(argv)
 
     audit_dir = Path(args.dir).resolve()
     if not audit_dir.is_dir():
         return _fail(args.stage, f"audit directory not found: {audit_dir}", "create audit dir via audit-worktree")
+    if args.stage == "posture":
+        return check_posture(audit_dir, framework=args.framework)
     return STAGE_HANDLERS[args.stage](audit_dir)
 
 

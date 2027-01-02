@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-TOOL_VERSION = "2.7.0"
+TOOL_VERSION = "2.8.0"
 EXCLUDED_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", "vendor", "fixtures", "evals", "tests", "test"})
 SCAN_EXTS = frozenset({".py", ".js", ".ts", ".mjs", ".cjs", ".go", ".rs", ".yml", ".yaml", ".json", ".toml", ".md"})
 MCP_CONFIG_NAMES = frozenset({"mcp.json", ".mcp.json", "mcp_config.json", "claude_desktop_config.json"})

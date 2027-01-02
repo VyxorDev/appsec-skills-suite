@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic Python stdlib AST intra-procedural taint analyzer."""
+"""Deterministic Python stdlib AST inter-procedural taint analyzer (v2)."""
 
 from __future__ import annotations
 
@@ -9,10 +9,17 @@ import json
 import os
 import re
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "2.0.0"
+MAX_FILE_BYTES = 2 * 1024 * 1024
+MAX_FILES = 2_000
+MAX_FUNCTIONS = 10_000
+MAX_ITERATIONS = 5
+DEFAULT_MAX_DEPTH = 6
+MAX_EDGES_PER_FN = 64
 
 SEVERITY_RANK: dict[str, int] = {
     "info": 0,
@@ -37,9 +44,93 @@ WEB_REQUEST_ATTRS = frozenset(
 
 LLM_CALL_ATTRS = frozenset({"invoke", "run", "generate_content"})
 
-SANITIZER_CALLS = frozenset(
-    {"int", "float", "bool", "shlex.quote", "html.escape", "urllib.parse.quote", "quote", "escape"}
-)
+# Sink-specific sanitizer mapping (empty set is never stored; "all" neutralizes every sink).
+SANITIZER_TAGS: dict[str, frozenset[str]] = {
+    "int": frozenset({"all"}),
+    "float": frozenset({"all"}),
+    "bool": frozenset({"all"}),
+    "shlex.quote": frozenset({"cmd"}),
+    "pipes.quote": frozenset({"cmd"}),
+    "html.escape": frozenset({"html"}),
+    "markupsafe.escape": frozenset({"html"}),
+    "bleach.clean": frozenset({"html"}),
+    "urllib.parse.quote": frozenset({"url_component"}),
+    "urllib.parse.quote_plus": frozenset({"url_component"}),
+    "re.escape": frozenset({"regex"}),
+    "os.path.basename": frozenset({"path"}),
+}
+
+
+@dataclass(frozen=True)
+class TaintState:
+    source_line: int
+    source_label: str
+    sanitized_for: frozenset[str] = field(default_factory=frozenset)
+    call_chain: tuple[str, ...] = field(default_factory=tuple)
+    param_idx: int | None = None
+
+    def is_tainted_for(self, sink_tag: str) -> bool:
+        if "all" in self.sanitized_for:
+            return False
+        if sink_tag in self.sanitized_for:
+            return False
+        return True
+
+    def with_sanitizer(self, tags: frozenset[str]) -> "TaintState":
+        return TaintState(
+            self.source_line,
+            self.source_label,
+            self.sanitized_for | tags,
+            self.call_chain,
+            self.param_idx,
+        )
+
+    def with_chain(self, caller: str) -> "TaintState":
+        if caller in self.call_chain:
+            return self
+        return TaintState(
+            self.source_line,
+            self.source_label,
+            self.sanitized_for,
+            self.call_chain + (caller,),
+            self.param_idx,
+        )
+
+
+@dataclass(frozen=True)
+class ParamSink:
+    param_idx: int
+    rule_id: str
+    severity: str
+    cwe: str
+    sink_tag: str
+    title: str
+    sink_file: str
+    sink_scope: str
+    sink_line: int
+    sink_name: str
+    sanitized_for: frozenset[str] = field(default_factory=frozenset)
+    call_chain: tuple[str, ...] = field(default_factory=tuple)
+    owasp_agentic: str = ""
+
+
+@dataclass
+class FnSummary:
+    returns_source: TaintState | None = None
+    returns_from_params: dict[int, frozenset[str]] = field(default_factory=dict)
+    param_sinks: list[ParamSink] = field(default_factory=list)
+
+
+@dataclass
+class FnInfo:
+    key: str  # "<rel_path>:<name>"
+    rel_path: str
+    module_name: str
+    name: str
+    node: ast.FunctionDef | ast.AsyncFunctionDef
+    raw_lines: list[str]
+    param_names: list[str]
+    imports: dict[str, str]  # local alias -> dotted module/symbol
 
 
 def _utf8_stdio() -> None:
@@ -75,6 +166,43 @@ def _parse_inline_ignore(raw_lines: list[str], line_no: int, rule_id: str) -> bo
     return False
 
 
+def _module_name_from_rel(rel_posix: str) -> str:
+    p = rel_posix
+    if p.endswith(".py"):
+        p = p[:-3]
+    if p.endswith("/__init__"):
+        p = p[: -len("/__init__")]
+    return p.replace("/", ".").strip(".")
+
+
+def _collect_imports(tree: ast.Module, module_name: str) -> dict[str, str]:
+    imports: dict[str, str] = {}
+    pkg = module_name.rsplit(".", 1)[0] if "." in module_name else ""
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name.split(".", 1)[0]
+                imports[local] = alias.name
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level > 0:
+                pkg_parts = pkg.split(".") if pkg else []
+                up = node.level - 1
+                if up <= len(pkg_parts):
+                    base_parts = pkg_parts[: len(pkg_parts) - up] if up else list(pkg_parts)
+                else:
+                    base_parts = []
+                if base:
+                    base_parts.append(base)
+                base = ".".join(p for p in base_parts if p)
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                local = alias.asname or alias.name
+                imports[local] = f"{base}.{alias.name}" if base else alias.name
+    return imports
+
+
 def _is_source_expr(node: ast.AST) -> tuple[bool, str]:
     dotted = _dotted_name(node)
     if dotted in ("sys.argv", "os.environ", "input"):
@@ -84,7 +212,6 @@ def _is_source_expr(node: ast.AST) -> tuple[bool, str]:
     if dotted.endswith(".output_text"):
         return True, dotted
 
-    # Subscript like sys.argv[1], request.args["x"], .choices[0].message.content, .content[0].text
     if isinstance(node, ast.Subscript):
         ok, label = _is_source_expr(node.value)
         if ok:
@@ -117,74 +244,39 @@ def _is_source_expr(node: ast.AST) -> tuple[bool, str]:
     return False, ""
 
 
-def _is_sanitizer_expr(node: ast.AST) -> bool:
-    if isinstance(node, ast.Attribute) and node.attr == "name":
-        return True
-    if isinstance(node, ast.Call):
-        fn_name = _dotted_name(node.func)
-        if fn_name in SANITIZER_CALLS:
-            return True
-    return False
-
-
-def _expr_taint(node: ast.AST | None, env: dict[str, tuple[int, str]]) -> tuple[int, str] | None:
-    if node is None:
-        return None
-    if _is_sanitizer_expr(node):
-        return None
-    is_src, label = _is_source_expr(node)
-    if is_src:
-        return (getattr(node, "lineno", 1), label)
-    if isinstance(node, ast.Name):
-        return env.get(node.id)
-    if isinstance(node, ast.JoinedStr):
-        for val in node.values:
-            if isinstance(val, ast.FormattedValue):
-                hit = _expr_taint(val.value, env)
-                if hit is not None:
-                    return hit
-        return None
-    if isinstance(node, ast.BinOp):
-        return _expr_taint(node.left, env) or _expr_taint(node.right, env)
-    if isinstance(node, ast.Call):
-        if isinstance(node.func, ast.Attribute) and node.func.attr in ("format", "join", "strip", "lstrip", "rstrip", "lower", "upper", "replace"):
-            base_hit = _expr_taint(node.func.value, env)
-            if base_hit is not None:
-                return base_hit
-            for a in node.args:
-                ah = _expr_taint(a, env)
-                if ah is not None:
-                    return ah
-            for kw in node.keywords:
-                kh = _expr_taint(kw.value, env)
-                if kh is not None:
-                    return kh
-            return None
-        # Propagate through Path(...) wrapper
-        if _dotted_name(node.func) in ("Path", "pathlib.Path", "str"):
-            for a in node.args:
-                ah = _expr_taint(a, env)
-                if ah is not None:
-                    return ah
-            return None
-        return None
-    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
-        for elt in node.elts:
-            hit = _expr_taint(elt, env)
-            if hit is not None:
-                return hit
-        return None
-    if isinstance(node, ast.Dict):
-        for v in node.values:
-            hit = _expr_taint(v, env)
-            if hit is not None:
-                return hit
-        return None
-    if isinstance(node, (ast.Attribute, ast.Subscript)):
-        return _expr_taint(node.value, env)
-    if isinstance(node, ast.IfExp):
-        return _expr_taint(node.body, env) or _expr_taint(node.orelse, env)
+def _resolve_sanitizer_tags(call: ast.Call, imports: dict[str, str]) -> frozenset[str] | None:
+    fn_name = _dotted_name(call.func)
+    if fn_name in SANITIZER_TAGS:
+        return SANITIZER_TAGS[fn_name]
+    # Resolve imported aliases (e.g. from shlex import quote -> quote())
+    if fn_name in imports and imports[fn_name] in SANITIZER_TAGS:
+        return SANITIZER_TAGS[imports[fn_name]]
+    parts = fn_name.split(".", 1)
+    if len(parts) == 2 and parts[0] in imports:
+        resolved = f"{imports[parts[0]]}.{parts[1]}"
+        if resolved in SANITIZER_TAGS:
+            return SANITIZER_TAGS[resolved]
     return None
+
+
+def _combine_taints(items: list[TaintState]) -> TaintState | None:
+    if not items:
+        return None
+    # Conservative intersection of sanitizer tags across tainted inputs
+    common_san = set(items[0].sanitized_for)
+    for t in items[1:]:
+        common_san &= set(t.sanitized_for)
+    best = items[0]
+    for t in items[1:]:
+        if len(t.sanitized_for) < len(best.sanitized_for):
+            best = t
+    return TaintState(
+        best.source_line,
+        best.source_label,
+        frozenset(common_san),
+        best.call_chain,
+        best.param_idx,
+    )
 
 
 def _has_keyword_true(call: ast.Call, kw_name: str) -> bool:
@@ -203,17 +295,219 @@ def _has_safe_yaml_loader(call: ast.Call) -> bool:
     return False
 
 
-def _scope_has_path_containment(stmts: list[ast.stmt]) -> bool:
-    has_resolve = False
-    has_rel = False
-    for stmt in stmts:
-        for node in ast.walk(stmt):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                if node.func.attr == "resolve":
-                    has_resolve = True
-                elif node.func.attr == "is_relative_to":
-                    has_rel = True
-    return has_resolve and has_rel
+def _extract_path_guard_var(test: ast.expr, negated: bool = False) -> tuple[str | None, bool]:
+    """Extract variable name if test checks var.resolve().is_relative_to(...) or os.path.commonpath(...)."""
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return _extract_path_guard_var(test.operand, negated=not negated)
+    if isinstance(test, ast.Call):
+        if isinstance(test.func, ast.Attribute) and test.func.attr == "is_relative_to":
+            base = test.func.value
+            if isinstance(base, ast.Call) and isinstance(base.func, ast.Attribute) and base.func.attr == "resolve":
+                base = base.func.value
+            if isinstance(base, ast.Name):
+                return base.id, negated
+    if isinstance(test, ast.Compare) and len(test.ops) == 1 and len(test.comparators) == 1:
+        left = test.left
+        if isinstance(left, ast.Call) and _dotted_name(left.func) in ("os.path.commonpath", "commonpath"):
+            if left.args and isinstance(left.args[0], (ast.List, ast.Tuple)) and len(left.args[0].elts) >= 2:
+                for elt in left.args[0].elts:
+                    if isinstance(elt, ast.Name):
+                        is_neq = isinstance(test.ops[0], ast.NotEq)
+                        if isinstance(test.ops[0], (ast.Eq, ast.NotEq)):
+                            return elt.id, (negated ^ is_neq)
+    return None, False
+
+
+def _extract_isinstance_guard_var(test: ast.expr, negated: bool = False) -> tuple[str | None, bool]:
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return _extract_isinstance_guard_var(test.operand, negated=not negated)
+    if isinstance(test, ast.Call) and _dotted_name(test.func) == "isinstance" and len(test.args) == 2:
+        if isinstance(test.args[0], ast.Name):
+            type_arg = test.args[1]
+            safe_types = {"int", "float", "bool"}
+            names: list[str] = []
+            if isinstance(type_arg, ast.Name):
+                names.append(type_arg.id)
+            elif isinstance(type_arg, ast.Tuple):
+                names.extend(e.id for e in type_arg.elts if isinstance(e, ast.Name))
+            if names and all(n in safe_types for n in names):
+                return test.args[0].id, negated
+    return None, False
+
+
+def _body_always_exits(stmts: list[ast.stmt]) -> bool:
+    return any(isinstance(s, (ast.Raise, ast.Return, ast.Continue, ast.Break)) for s in stmts)
+
+
+def _resolve_callee_key(
+    call: ast.Call,
+    cur_rel: str,
+    cur_imports: dict[str, str],
+    fn_by_key: dict[str, FnInfo],
+    fn_by_mod_name: dict[tuple[str, str], str],
+    fn_by_simple_name: dict[str, list[str]],
+) -> str | None:
+    fn_name = _dotted_name(call.func)
+    if not fn_name:
+        return None
+    # 1. Same-file function
+    local_key = f"{cur_rel}:{fn_name}"
+    if local_key in fn_by_key:
+        return local_key
+    # 2. Direct import: from helpers import run_cmd [as rc]
+    if fn_name in cur_imports:
+        dotted = cur_imports[fn_name]
+        if "." in dotted:
+            mod, sym = dotted.rsplit(".", 1)
+            if (mod, sym) in fn_by_mod_name:
+                return fn_by_mod_name[(mod, sym)]
+    # 3. Module-qualified import: import helpers [as h]; h.run_cmd(...)
+    if "." in fn_name:
+        head, tail = fn_name.split(".", 1)
+        if head in cur_imports:
+            dotted = f"{cur_imports[head]}.{tail}"
+            if "." in dotted:
+                mod, sym = dotted.rsplit(".", 1)
+                if (mod, sym) in fn_by_mod_name:
+                    return fn_by_mod_name[(mod, sym)]
+    # 4. Unambiguous match only if simple name exists in same directory/package?
+    # Avoid blind cross-repo name collisions; require import or same-file!
+    return None
+
+
+def _expr_taint(
+    node: ast.AST | None,
+    env: dict[str, TaintState],
+    imports: dict[str, str],
+    guarded_path_vars: set[str],
+    resolve_callee: Any = None,
+    summaries: dict[str, FnSummary] | None = None,
+    caller_label: str = "",
+) -> TaintState | None:
+    if node is None:
+        return None
+
+    # Path(x).name neutralizes path traversal
+    if isinstance(node, ast.Attribute) and node.attr == "name":
+        base_t = _expr_taint(node.value, env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+        if base_t is not None:
+            return base_t.with_sanitizer(frozenset({"path"}))
+        return None
+
+    is_src, label = _is_source_expr(node)
+    if is_src:
+        chain = (caller_label,) if caller_label else ()
+        return TaintState(getattr(node, "lineno", 1), label, frozenset(), chain)
+
+    if isinstance(node, ast.Name):
+        st = env.get(node.id)
+        if st is not None and node.id in guarded_path_vars:
+            return st.with_sanitizer(frozenset({"path"}))
+        return st
+
+    if isinstance(node, ast.JoinedStr):
+        hits = [
+            _expr_taint(v.value, env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+            for v in node.values
+            if isinstance(v, ast.FormattedValue)
+        ]
+        return _combine_taints([h for h in hits if h is not None])
+
+    if isinstance(node, ast.BinOp):
+        left_t = _expr_taint(node.left, env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+        right_t = _expr_taint(node.right, env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+        return _combine_taints([h for h in (left_t, right_t) if h is not None])
+
+    if isinstance(node, ast.Call):
+        # Explicit sink-specific sanitizer
+        san_tags = _resolve_sanitizer_tags(node, imports)
+        if san_tags is not None:
+            if "all" in san_tags:
+                return None
+            inner_hits = [
+                _expr_taint(a, env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+                for a in node.args
+            ]
+            combined = _combine_taints([h for h in inner_hits if h is not None])
+            return combined.with_sanitizer(san_tags) if combined is not None else None
+
+        # Safe string/path wrappers that preserve taint
+        if isinstance(node.func, ast.Attribute) and node.func.attr in (
+            "format",
+            "join",
+            "strip",
+            "lstrip",
+            "rstrip",
+            "lower",
+            "upper",
+            "replace",
+            "resolve",
+            "expanduser",
+        ):
+            hits: list[TaintState] = []
+            bt = _expr_taint(node.func.value, env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+            if bt is not None:
+                hits.append(bt)
+            for a in node.args:
+                ah = _expr_taint(a, env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+                if ah is not None:
+                    hits.append(ah)
+            for kw in node.keywords:
+                kh = _expr_taint(kw.value, env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+                if kh is not None:
+                    hits.append(kh)
+            return _combine_taints(hits)
+
+        if _dotted_name(node.func) in ("Path", "pathlib.Path", "str", "bytes"):
+            hits = [
+                _expr_taint(a, env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+                for a in node.args
+            ]
+            return _combine_taints([h for h in hits if h is not None])
+
+        # Inter-procedural summary propagation
+        if resolve_callee is not None and summaries is not None:
+            ckey = resolve_callee(node)
+            if ckey and ckey in summaries:
+                summ = summaries[ckey]
+                hits = []
+                if summ.returns_source is not None:
+                    rs = summ.returns_source
+                    hits.append(rs.with_chain(caller_label) if caller_label else rs)
+                for pidx, p_san in summ.returns_from_params.items():
+                    if pidx < len(node.args):
+                        at = _expr_taint(node.args[pidx], env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+                        if at is not None:
+                            merged = at.with_sanitizer(p_san)
+                            if "all" not in merged.sanitized_for:
+                                merged = merged.with_chain(ckey)
+                                hits.append(merged)
+                return _combine_taints(hits)
+        return None
+
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        hits = [
+            _expr_taint(e, env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+            for e in node.elts
+        ]
+        return _combine_taints([h for h in hits if h is not None])
+
+    if isinstance(node, ast.Dict):
+        hits = [
+            _expr_taint(v, env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+            for v in node.values
+        ]
+        return _combine_taints([h for h in hits if h is not None])
+
+    if isinstance(node, (ast.Attribute, ast.Subscript)):
+        return _expr_taint(node.value, env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+
+    if isinstance(node, ast.IfExp):
+        bt = _expr_taint(node.body, env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+        ot = _expr_taint(node.orelse, env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+        return _combine_taints([h for h in (bt, ot) if h is not None])
+
+    return None
 
 
 def _analyze_scope(
@@ -221,16 +515,75 @@ def _analyze_scope(
     rel_path: str,
     raw_lines: list[str],
     scope_name: str,
+    imports: dict[str, str],
+    *,
+    init_env: dict[str, TaintState] | None = None,
+    summaries: dict[str, FnSummary] | None = None,
+    resolve_callee: Any = None,
+    max_depth: int = DEFAULT_MAX_DEPTH,
+    summary_out: FnSummary | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    env: dict[str, tuple[int, str]] = {}
+    env: dict[str, TaintState] = dict(init_env or {})
+    guarded_path_vars: set[str] = set()
+    path_aliases: dict[str, str] = {}  # derived var -> source var
     findings: list[dict[str, Any]] = []
     suppressed = 0
-    has_path_guard = _scope_has_path_containment(stmts)
+    caller_label = f"{rel_path}:{scope_name}"
 
-    def _emit(rule_id: str, severity: str, cwe: str, title: str, src_info: tuple[int, str], sink_line: int, sink_name: str, extra: dict[str, Any] | None = None) -> None:
+    def _eval(expr: ast.AST | None) -> TaintState | None:
+        return _expr_taint(expr, env, imports, guarded_path_vars, resolve_callee, summaries, caller_label)
+
+    def _mark_path_guarded(var_name: str, target_set: set[str]) -> None:
+        target_set.add(var_name)
+        origin = path_aliases.get(var_name)
+        if origin:
+            target_set.add(origin)
+        for k, v in path_aliases.items():
+            if v == var_name:
+                target_set.add(k)
+
+    def _emit_or_summarize(
+        rule_id: str,
+        severity: str,
+        cwe: str,
+        sink_tag: str,
+        title: str,
+        src_state: TaintState,
+        sink_line: int,
+        sink_name: str,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
         nonlocal suppressed
+        if not src_state.is_tainted_for(sink_tag):
+            return
+        if src_state.param_idx is not None and summary_out is not None:
+            ps = ParamSink(
+                param_idx=src_state.param_idx,
+                rule_id=rule_id,
+                severity=severity,
+                cwe=cwe,
+                sink_tag=sink_tag,
+                title=title,
+                sink_file=rel_path,
+                sink_scope=scope_name,
+                sink_line=sink_line,
+                sink_name=sink_name,
+                sanitized_for=src_state.sanitized_for,
+                call_chain=src_state.call_chain or (caller_label,),
+                owasp_agentic=(extra or {}).get("owasp_agentic", ""),
+            )
+            if ps not in summary_out.param_sinks and len(summary_out.param_sinks) < MAX_EDGES_PER_FN:
+                summary_out.param_sinks.append(ps)
+            return
+        if src_state.param_idx is not None:
+            return
         if _parse_inline_ignore(raw_lines, sink_line, rule_id):
             suppressed += 1
+            return
+        chain = list(src_state.call_chain)
+        if caller_label not in chain:
+            chain.insert(0, caller_label)
+        if len(chain) > max_depth + 1:
             return
         rec: dict[str, Any] = {
             "rule_id": rule_id,
@@ -239,10 +592,12 @@ def _analyze_scope(
             "title": title,
             "file": rel_path,
             "scope": scope_name,
-            "source_line": src_info[0],
-            "source": src_info[1],
+            "source_line": src_state.source_line,
+            "source": src_state.source_label,
             "sink_line": sink_line,
             "sink": sink_name,
+            "interprocedural": len(chain) > 1,
+            "call_chain": chain,
         }
         if extra:
             rec.update(extra)
@@ -252,107 +607,229 @@ def _analyze_scope(
         fn_name = _dotted_name(call.func)
         sink_line = getattr(call, "lineno", 1)
 
-        # AST-CMD-001: os.system, os.popen, subprocess.*(..., shell=True)
+        # AST-CMD-001
         if fn_name in ("os.system", "os.popen") and call.args:
-            taint = _expr_taint(call.args[0], env)
+            taint = _eval(call.args[0])
             if taint is not None:
-                _emit("AST-CMD-001", "critical", "CWE-78", f"Tainted value reaches {fn_name}()", taint, sink_line, fn_name)
+                _emit_or_summarize("AST-CMD-001", "critical", "CWE-78", "cmd", f"Tainted value reaches {fn_name}()", taint, sink_line, fn_name)
             return
         if fn_name in ("subprocess.run", "subprocess.Popen", "subprocess.call", "subprocess.check_output", "subprocess.check_call"):
             if _has_keyword_true(call, "shell") and call.args:
-                taint = _expr_taint(call.args[0], env)
+                taint = _eval(call.args[0])
                 if taint is not None:
-                    _emit("AST-CMD-001", "critical", "CWE-78", f"Tainted value reaches {fn_name}(..., shell=True)", taint, sink_line, fn_name)
+                    _emit_or_summarize("AST-CMD-001", "critical", "CWE-78", "cmd", f"Tainted value reaches {fn_name}(..., shell=True)", taint, sink_line, fn_name)
             return
 
-        # AST-CODE-001: eval, exec, compile
+        # AST-CODE-001
         if fn_name in ("eval", "exec", "compile") and call.args:
-            taint = _expr_taint(call.args[0], env)
+            taint = _eval(call.args[0])
             if taint is not None:
-                _emit("AST-CODE-001", "critical", "CWE-94", f"Tainted value reaches {fn_name}()", taint, sink_line, fn_name, {"owasp_agentic": "ASI05"})
+                _emit_or_summarize("AST-CODE-001", "critical", "CWE-94", "code", f"Tainted value reaches {fn_name}()", taint, sink_line, fn_name, {"owasp_agentic": "ASI05"})
             return
 
-        # AST-SQLI-001: *.execute(tainted_sql) without parameterized second arg
+        # AST-SQLI-001: ALWAYS check SQL query string (args[0]) even if params tuple/kwarg is supplied!
         if isinstance(call.func, ast.Attribute) and call.func.attr == "execute" and call.args:
-            if len(call.args) < 2:
-                taint = _expr_taint(call.args[0], env)
-                if taint is not None:
-                    _emit("AST-SQLI-001", "high", "CWE-89", "Tainted SQL string reaches .execute()", taint, sink_line, fn_name or "execute")
+            q_taint = _eval(call.args[0])
+            if q_taint is not None:
+                _emit_or_summarize("AST-SQLI-001", "high", "CWE-89", "sql", "Tainted SQL string reaches .execute()", q_taint, sink_line, fn_name or "execute")
             return
 
-        # AST-DESER-001: pickle.loads, marshal.loads, yaml.load without SafeLoader
+        # AST-DESER-001
         if fn_name in ("pickle.loads", "pickle.load", "marshal.loads", "marshal.load") and call.args:
-            taint = _expr_taint(call.args[0], env)
+            taint = _eval(call.args[0])
             if taint is not None:
-                _emit("AST-DESER-001", "critical", "CWE-502", f"Tainted data reaches {fn_name}()", taint, sink_line, fn_name)
+                _emit_or_summarize("AST-DESER-001", "critical", "CWE-502", "deser", f"Tainted data reaches {fn_name}()", taint, sink_line, fn_name)
             return
         if fn_name == "yaml.load" and call.args and not _has_safe_yaml_loader(call):
-            taint = _expr_taint(call.args[0], env)
+            taint = _eval(call.args[0])
             if taint is not None:
-                _emit("AST-DESER-001", "critical", "CWE-502", "Tainted data reaches yaml.load() without SafeLoader", taint, sink_line, fn_name)
+                _emit_or_summarize("AST-DESER-001", "critical", "CWE-502", "deser", "Tainted data reaches yaml.load() without SafeLoader", taint, sink_line, fn_name)
             return
 
-        # AST-SSRF-001: urllib.request.urlopen, requests.*, httpx.*
+        # AST-SSRF-001
         if fn_name in ("urllib.request.urlopen", "requests.get", "requests.post", "requests.request", "httpx.get", "httpx.post"):
             url_node = call.args[1] if fn_name == "requests.request" and len(call.args) >= 2 else (call.args[0] if call.args else None)
-            taint = _expr_taint(url_node, env)
+            taint = _eval(url_node)
             if taint is not None:
-                _emit("AST-SSRF-001", "high", "CWE-918", f"Tainted URL reaches {fn_name}()", taint, sink_line, fn_name)
+                _emit_or_summarize("AST-SSRF-001", "high", "CWE-918", "ssrf", f"Tainted URL reaches {fn_name}()", taint, sink_line, fn_name)
             return
 
-        # AST-PATH-001: open(tainted) or Path(tainted).read_text/write_text without resolve+is_relative_to
-        if fn_name == "open" and call.args and not has_path_guard:
-            taint = _expr_taint(call.args[0], env)
+        # AST-PATH-001 (variable-bound confinement only!)
+        if fn_name == "open" and call.args:
+            taint = _eval(call.args[0])
             if taint is not None:
-                _emit("AST-PATH-001", "high", "CWE-22", "Tainted path reaches open() without containment check", taint, sink_line, fn_name)
+                _emit_or_summarize("AST-PATH-001", "high", "CWE-22", "path", "Tainted path reaches open() without containment check", taint, sink_line, fn_name)
             return
-        if isinstance(call.func, ast.Attribute) and call.func.attr in ("read_text", "write_text", "read_bytes", "write_bytes") and not has_path_guard:
-            taint = _expr_taint(call.func.value, env)
+        if isinstance(call.func, ast.Attribute) and call.func.attr in ("read_text", "write_text", "read_bytes", "write_bytes"):
+            taint = _eval(call.func.value)
             if taint is not None:
-                _emit("AST-PATH-001", "high", "CWE-22", f"Tainted path reaches .{call.func.attr}() without containment check", taint, sink_line, call.func.attr)
+                _emit_or_summarize("AST-PATH-001", "high", "CWE-22", "path", f"Tainted path reaches .{call.func.attr}() without containment check", taint, sink_line, call.func.attr)
+            return
+
+        # Inter-procedural callee sink propagation
+        if resolve_callee is not None and summaries is not None:
+            ckey = resolve_callee(call)
+            if ckey and ckey in summaries:
+                summ = summaries[ckey]
+                for ps in summ.param_sinks:
+                    if ps.param_idx < len(call.args):
+                        arg_taint = _eval(call.args[ps.param_idx])
+                        if arg_taint is None:
+                            continue
+                        merged = arg_taint.with_sanitizer(ps.sanitized_for)
+                        if not merged.is_tainted_for(ps.sink_tag):
+                            continue
+                        # Build chain: caller -> inner callee chain
+                        if merged.param_idx is not None and summary_out is not None:
+                            new_chain = (caller_label,) + ps.call_chain
+                            if len(new_chain) <= max_depth + 1:
+                                new_ps = ParamSink(
+                                    param_idx=merged.param_idx,
+                                    rule_id=ps.rule_id,
+                                    severity=ps.severity,
+                                    cwe=ps.cwe,
+                                    sink_tag=ps.sink_tag,
+                                    title=ps.title,
+                                    sink_file=ps.sink_file,
+                                    sink_scope=ps.sink_scope,
+                                    sink_line=ps.sink_line,
+                                    sink_name=ps.sink_name,
+                                    sanitized_for=merged.sanitized_for,
+                                    call_chain=new_chain,
+                                    owasp_agentic=ps.owasp_agentic,
+                                )
+                                if new_ps not in summary_out.param_sinks and len(summary_out.param_sinks) < MAX_EDGES_PER_FN:
+                                    summary_out.param_sinks.append(new_ps)
+                        elif merged.param_idx is None:
+                            full_chain = list(merged.call_chain)
+                            if caller_label not in full_chain:
+                                full_chain.append(caller_label)
+                            for hop in ps.call_chain:
+                                if hop not in full_chain:
+                                    full_chain.append(hop)
+                            if len(full_chain) > max_depth + 1:
+                                continue
+                            if _parse_inline_ignore(raw_lines, sink_line, ps.rule_id):
+                                suppressed += 1
+                                continue
+                            rec: dict[str, Any] = {
+                                "rule_id": ps.rule_id,
+                                "severity": ps.severity,
+                                "cwe": ps.cwe,
+                                "title": f"{ps.title} (via {len(full_chain) - 1}-hop call)",
+                                "file": ps.sink_file,
+                                "scope": ps.sink_scope,
+                                "source_line": merged.source_line,
+                                "source": merged.source_label,
+                                "sink_line": ps.sink_line,
+                                "sink": ps.sink_name,
+                                "interprocedural": len(full_chain) > 1,
+                                "call_chain": full_chain,
+                            }
+                            if ps.owasp_agentic:
+                                rec["owasp_agentic"] = ps.owasp_agentic
+                            findings.append(rec)
 
     def _visit_stmt(stmt: ast.stmt) -> None:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             return
+        if isinstance(stmt, ast.Return):
+            if stmt.value is not None:
+                rt = _eval(stmt.value)
+                for node in ast.walk(stmt.value):
+                    if isinstance(node, ast.Call):
+                        _check_call(node)
+                if summary_out is not None and rt is not None:
+                    if rt.param_idx is not None:
+                        existing = summary_out.returns_from_params.get(rt.param_idx)
+                        if existing is None:
+                            summary_out.returns_from_params[rt.param_idx] = rt.sanitized_for
+                        else:
+                            summary_out.returns_from_params[rt.param_idx] = existing & rt.sanitized_for
+                    elif summary_out.returns_source is None:
+                        summary_out.returns_source = rt
+            return
         if isinstance(stmt, ast.Assign):
-            taint = _expr_taint(stmt.value, env)
+            taint = _eval(stmt.value)
+            # Track simple p2 = p1.resolve() alias for variable-bound confinement
+            alias_src: str | None = None
+            if isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Attribute) and stmt.value.func.attr == "resolve":
+                if isinstance(stmt.value.func.value, ast.Name):
+                    alias_src = stmt.value.func.value.id
+            elif isinstance(stmt.value, ast.Name):
+                alias_src = stmt.value.id
             for tgt in stmt.targets:
                 if isinstance(tgt, ast.Name):
                     if taint is not None:
                         env[tgt.id] = taint
                     else:
                         env.pop(tgt.id, None)
+                    guarded_path_vars.discard(tgt.id)
+                    if alias_src:
+                        path_aliases[tgt.id] = alias_src
+                    else:
+                        path_aliases.pop(tgt.id, None)
             for node in ast.walk(stmt.value):
                 if isinstance(node, ast.Call):
                     _check_call(node)
             return
         if isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
-            taint = _expr_taint(stmt.value, env)
+            taint = _eval(stmt.value)
             if isinstance(stmt.target, ast.Name):
                 if taint is not None:
                     env[stmt.target.id] = taint
                 else:
                     env.pop(stmt.target.id, None)
+                guarded_path_vars.discard(stmt.target.id)
             for node in ast.walk(stmt.value):
                 if isinstance(node, ast.Call):
                     _check_call(node)
             return
         if isinstance(stmt, ast.AugAssign):
-            rhs_taint = _expr_taint(stmt.value, env)
+            rhs_taint = _eval(stmt.value)
             if isinstance(stmt.target, ast.Name) and rhs_taint is not None:
-                env[stmt.target.id] = env.get(stmt.target.id) or rhs_taint
+                prev = env.get(stmt.target.id)
+                env[stmt.target.id] = _combine_taints([x for x in (prev, rhs_taint) if x is not None]) or rhs_taint
             for node in ast.walk(stmt.value):
                 if isinstance(node, ast.Call):
                     _check_call(node)
             return
-        # Generic statement walk for calls and nested control-flow bodies
+        if isinstance(stmt, ast.If):
+            for node in ast.walk(stmt.test):
+                if isinstance(node, ast.Call):
+                    _check_call(node)
+            g_var, g_neg = _extract_path_guard_var(stmt.test)
+            i_var, i_neg = _extract_isinstance_guard_var(stmt.test)
+            saved_guards = set(guarded_path_vars)
+            saved_env = dict(env)
+            if g_var is not None and not g_neg:
+                # Positive branch: guarded only inside body
+                _mark_path_guarded(g_var, guarded_path_vars)
+            if i_var is not None and not i_neg:
+                env.pop(i_var, None)
+            for child in stmt.body:
+                _visit_stmt(child)
+            body_exits = _body_always_exits(stmt.body)
+            guarded_path_vars.clear()
+            guarded_path_vars.update(saved_guards)
+            env.clear()
+            env.update(saved_env)
+            if g_var is not None and g_neg and body_exits:
+                # Early-return negative guard: safe for remainder of scope!
+                _mark_path_guarded(g_var, guarded_path_vars)
+            if i_var is not None and i_neg and body_exits:
+                env.pop(i_var, None)
+            for child in stmt.orelse:
+                _visit_stmt(child)
+            return
+
         for field_name in ("value", "test", "iter"):
             sub = getattr(stmt, field_name, None)
             if isinstance(sub, ast.AST):
                 for node in ast.walk(sub):
                     if isinstance(node, ast.Call):
                         _check_call(node)
-        if isinstance(stmt, ast.With) or isinstance(stmt, ast.AsyncWith):
+        if isinstance(stmt, (ast.With, ast.AsyncWith)):
             for item in stmt.items:
                 for node in ast.walk(item.context_expr):
                     if isinstance(node, ast.Call):
@@ -373,7 +850,7 @@ def _analyze_scope(
 
 
 def scan_python_file(path: Path, rel_path: str) -> tuple[list[dict[str, Any]], int, bool]:
-    """Return (findings, suppressed_count, had_syntax_error)."""
+    """Intra-procedural single-file scan (backward-compatible helper)."""
     raw_text = path.read_text(encoding="utf-8", errors="replace")
     raw_lines = raw_text.splitlines()
     try:
@@ -381,26 +858,23 @@ def scan_python_file(path: Path, rel_path: str) -> tuple[list[dict[str, Any]], i
     except SyntaxError:
         return [], 0, True
 
+    imports = _collect_imports(tree, _module_name_from_rel(rel_path))
     findings: list[dict[str, Any]] = []
     suppressed = 0
-    f_mod, s_mod = _analyze_scope(tree.body, rel_path, raw_lines, "<module>")
+    f_mod, s_mod = _analyze_scope(tree.body, rel_path, raw_lines, "<module>", imports)
     findings.extend(f_mod)
     suppressed += s_mod
 
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            f_fn, s_fn = _analyze_scope(node.body, rel_path, raw_lines, node.name)
+            f_fn, s_fn = _analyze_scope(node.body, rel_path, raw_lines, node.name, imports)
             findings.extend(f_fn)
             suppressed += s_fn
     return findings, suppressed, False
 
 
-def scan_repo_taint(repo: Path, include_tests: bool = False) -> dict[str, Any]:
-    findings: list[dict[str, Any]] = []
-    files_scanned = 0
-    syntax_errors = 0
-    suppressed_total = 0
-
+def _collect_py_files(repo: Path, include_tests: bool) -> list[tuple[Path, str]]:
+    items: list[tuple[Path, str]] = []
     for dirpath, dirnames, filenames in os.walk(repo, followlinks=False):
         if not include_tests:
             dirnames[:] = sorted(d for d in dirnames if d.lower() not in EXCLUDED_DIRS)
@@ -415,18 +889,175 @@ def scan_repo_taint(repo: Path, include_tests: bool = False) -> dict[str, Any]:
             rel = full.relative_to(repo).as_posix()
             if not include_tests and rel.lower().startswith("evals/fixtures/"):
                 continue
-            files_scanned += 1
-            f_list, supp, syn_err = scan_python_file(full, rel)
-            if syn_err:
-                syntax_errors += 1
-            suppressed_total += supp
-            findings.extend(f_list)
+            items.append((full, rel))
+    return items
 
-    findings.sort(key=lambda f: (f["file"], f["sink_line"], f["rule_id"]))
+
+def _dedupe_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    best: dict[tuple[str, int, str, str], dict[str, Any]] = {}
+    for f in findings:
+        key = (str(f["file"]), int(f["sink_line"]), str(f["rule_id"]), str(f["source"]))
+        prev = best.get(key)
+        if prev is None or len(f.get("call_chain", [])) < len(prev.get("call_chain", [])):
+            best[key] = f
+    out = list(best.values())
+    out.sort(key=lambda f: (f["file"], f["sink_line"], f["rule_id"]))
+    return out
+
+
+def scan_repo_taint(
+    repo: Path,
+    include_tests: bool = False,
+    *,
+    mode: str = "inter",
+    max_depth: int = DEFAULT_MAX_DEPTH,
+) -> dict[str, Any]:
+    max_depth = max(1, min(12, int(max_depth)))
+    py_files = _collect_py_files(repo, include_tests=include_tests)
+    truncated = len(py_files) > MAX_FILES
+    if truncated:
+        py_files = py_files[:MAX_FILES]
+
+    if mode == "intra":
+        findings: list[dict[str, Any]] = []
+        syntax_errors = 0
+        suppressed_total = 0
+        for full, rel in py_files:
+            try:
+                if full.stat().st_size > MAX_FILE_BYTES:
+                    continue
+            except OSError:
+                continue
+            fl, sp, se = scan_python_file(full, rel)
+            findings.extend(fl)
+            suppressed_total += sp
+            if se:
+                syntax_errors += 1
+        findings = _dedupe_findings(findings)
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "mode": "intra",
+            "repo": repo.name,
+            "files_scanned": len(py_files),
+            "functions_indexed": 0,
+            "max_depth": max_depth,
+            "iterations_used": 1,
+            "truncated_by_cap": truncated,
+            "syntax_errors_skipped": syntax_errors,
+            "suppressed_count": suppressed_total,
+            "finding_count": len(findings),
+            "findings": findings,
+        }
+
+    # Pass 1: parse & index symbols/imports
+    parsed_modules: list[tuple[str, str, ast.Module, list[str], dict[str, str]]] = []
+    fn_by_key: dict[str, FnInfo] = {}
+    fn_by_mod_name: dict[tuple[str, str], str] = {}
+    fn_by_simple_name: dict[str, list[str]] = {}
+    syntax_errors = 0
+
+    for full, rel in py_files:
+        try:
+            if full.stat().st_size > MAX_FILE_BYTES:
+                continue
+            raw_bytes = full.read_bytes()
+            if b"\x00" in raw_bytes[:4096]:
+                continue
+            raw_text = raw_bytes.decode("utf-8", errors="replace")
+            tree = ast.parse(raw_text, filename=rel)
+        except (OSError, SyntaxError):
+            syntax_errors += 1
+            continue
+        mod_name = _module_name_from_rel(rel)
+        raw_lines = raw_text.splitlines()
+        imports = _collect_imports(tree, mod_name)
+        parsed_modules.append((rel, mod_name, tree, raw_lines, imports))
+
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if len(fn_by_key) >= MAX_FUNCTIONS:
+                    truncated = True
+                    break
+                pnames = [a.arg for a in node.args.args]
+                key = f"{rel}:{node.name}"
+                info = FnInfo(key=key, rel_path=rel, module_name=mod_name, name=node.name, node=node, raw_lines=raw_lines, param_names=pnames, imports=imports)
+                fn_by_key[key] = info
+                fn_by_mod_name[(mod_name, node.name)] = key
+                fn_by_simple_name.setdefault(node.name, []).append(key)
+
+    # Pass 2: bounded fixed-point summary inference
+    summaries: dict[str, FnSummary] = {k: FnSummary() for k in fn_by_key}
+    iterations_used = 0
+    for _it in range(MAX_ITERATIONS):
+        iterations_used += 1
+        changed = False
+        for key in sorted(fn_by_key.keys()):
+            info = fn_by_key[key]
+            init_env: dict[str, TaintState] = {
+                pname: TaintState(info.node.lineno, f"param:{pname}", frozenset(), (key,), param_idx=idx)
+                for idx, pname in enumerate(info.param_names)
+            }
+            new_sum = FnSummary()
+
+            def _resolve(call: ast.Call, _info: FnInfo = info) -> str | None:
+                return _resolve_callee_key(call, _info.rel_path, _info.imports, fn_by_key, fn_by_mod_name, fn_by_simple_name)
+
+            _analyze_scope(
+                info.node.body,
+                info.rel_path,
+                info.raw_lines,
+                info.name,
+                info.imports,
+                init_env=init_env,
+                summaries=summaries,
+                resolve_callee=_resolve,
+                max_depth=max_depth,
+                summary_out=new_sum,
+            )
+            old = summaries[key]
+            if (
+                old.returns_source != new_sum.returns_source
+                or old.returns_from_params != new_sum.returns_from_params
+                or old.param_sinks != new_sum.param_sinks
+            ):
+                summaries[key] = new_sum
+                changed = True
+        if not changed:
+            break
+
+    # Pass 3: emit findings across modules & all functions (including nested/class methods)
+    findings = []
+    suppressed_total = 0
+    for rel, _mod_name, tree, raw_lines, imports in parsed_modules:
+        def _resolve_mod(call: ast.Call, _rel: str = rel, _imp: dict[str, str] = imports) -> str | None:
+            return _resolve_callee_key(call, _rel, _imp, fn_by_key, fn_by_mod_name, fn_by_simple_name)
+
+        fm, sm = _analyze_scope(
+            tree.body, rel, raw_lines, "<module>", imports,
+            summaries=summaries, resolve_callee=_resolve_mod, max_depth=max_depth,
+        )
+        findings.extend(fm)
+        suppressed_total += sm
+
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                ff, sf = _analyze_scope(
+                    node.body, rel, raw_lines, node.name, imports,
+                    summaries=summaries, resolve_callee=_resolve_mod, max_depth=max_depth,
+                )
+                findings.extend(ff)
+                suppressed_total += sf
+
+    findings = _dedupe_findings(findings)
     return {
         "schema_version": SCHEMA_VERSION,
+        "mode": "inter",
         "repo": repo.name,
-        "files_scanned": files_scanned,
+        "files_scanned": len(parsed_modules),
+        "functions_indexed": len(fn_by_key),
+        "max_depth": max_depth,
+        "iterations_used": iterations_used,
+        "truncated_by_cap": truncated,
         "syntax_errors_skipped": syntax_errors,
         "suppressed_count": suppressed_total,
         "finding_count": len(findings),
@@ -436,9 +1067,12 @@ def scan_repo_taint(repo: Path, include_tests: bool = False) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     _utf8_stdio()
-    parser = argparse.ArgumentParser(description="Deterministic Python AST intra-procedural taint scanner.")
+    parser = argparse.ArgumentParser(description="Deterministic Python AST inter-procedural taint scanner (v2).")
     parser.add_argument("--repo", required=True, help="Target repository directory.")
-    parser.add_argument("--out", help="Optional output JSON report path.")
+    parser.add_argument("--mode", default="inter", choices=("inter", "intra"), help="Analysis mode (default: inter).")
+    parser.add_argument("--max-depth", type=int, default=DEFAULT_MAX_DEPTH, help="Max inter-procedural hop depth (default: 6).")
+    parser.add_argument("--out", help="Optional output report path.")
+    parser.add_argument("--format", default="json", choices=("json", "sarif"), help="Output report format (default: json).")
     parser.add_argument("--include-tests", action="store_true", help="Include evals/fixtures/ and test dirs.")
     parser.add_argument(
         "--fail-on",
@@ -453,15 +1087,25 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: repo directory not found: {repo}", file=sys.stderr)
         return 1
 
-    report = scan_repo_taint(repo, include_tests=bool(args.include_tests))
+    report = scan_repo_taint(repo, include_tests=bool(args.include_tests), mode=args.mode, max_depth=args.max_depth)
     if args.out:
         out_path = Path(args.out).resolve()
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        if args.format == "sarif":
+            script_dir = Path(__file__).resolve().parent
+            if str(script_dir) not in sys.path:
+                sys.path.insert(0, str(script_dir))
+            from export_sarif import build_sarif, to_schema_findings  # noqa: E402
+
+            schema_recs = to_schema_findings(report["findings"], repo.name, skill_source="ast-taint")
+            sarif = build_sarif(schema_recs, category="ast-taint")
+            out_path.write_text(json.dumps(sarif, indent=2) + "\n", encoding="utf-8")
+        else:
+            out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
     print(
-        f"AST_TAINT: files={report['files_scanned']} findings={report['finding_count']} "
-        f"syntax_errors={report['syntax_errors_skipped']} suppressed={report['suppressed_count']}"
+        f"AST_TAINT: mode={report['mode']} files={report['files_scanned']} fns={report['functions_indexed']} "
+        f"findings={report['finding_count']} syntax_errors={report['syntax_errors_skipped']} suppressed={report['suppressed_count']}"
     )
     if args.fail_on != "none":
         threshold = SEVERITY_RANK[args.fail_on]

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Unified zero-dependency CLI entrypoint for VyxorDev/appsec-skills-suite (v2.7.0).
+"""Unified zero-dependency CLI entrypoint for VyxorDev/appsec-skills-suite (v2.8.0).
 
 Uses lazy dispatch so startup (`--help`, `--version`, `list`) never eagerly imports
-the 25 underlying engine modules.
+the 28 underlying engine modules.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-VERSION = "2.7.0"
+VERSION = "2.8.0"
 APP_NAME = "appsec-skills-suite"
 
 
@@ -33,7 +33,7 @@ COMMAND_REGISTRY: dict[str, CommandSpec] = {
     "taint": CommandSpec(
         "ast_taint.py",
         "Deep SAST",
-        "Python AST intra-procedural source-to-sink taint analyzer.",
+        "Python AST inter-procedural source-to-sink taint analyzer (v2).",
     ),
     "secrets": CommandSpec(
         "scan_secrets.py",
@@ -59,6 +59,21 @@ COMMAND_REGISTRY: dict[str, CommandSpec] = {
         "check_deps.py",
         "Supply Chain",
         "Slopsquatting, typosquatting, binding.gyp, and lifecycle-hook checker.",
+    ),
+    "reachability": CommandSpec(
+        "dep_reachability.py",
+        "Supply Chain",
+        "Static dependency reachability analyzer with CycloneDX 1.7 Auto-VEX.",
+    ),
+    "nhi-audit": CommandSpec(
+        "audit_nhi.py",
+        "Identity / NHI",
+        "Non-Human Identity inventory, blast-radius, and over-privilege auditor.",
+    ),
+    "map-posture": CommandSpec(
+        "map_frameworks.py",
+        "Compliance",
+        "OWASP Agentic Top 10 (2026 ASI01-ASI10) + NIST SP 800-218A posture mapper.",
     ),
     "workflows": CommandSpec(
         "audit_workflows.py",
@@ -181,7 +196,7 @@ def _print_help() -> None:
         "",
         "Meta commands:",
         "  --version, -V       Print version and exit",
-        "  list [--json]       List all 25 subcommands grouped by category",
+        "  list [--json]       List all 28 subcommands grouped by category",
         "  doctor [--json]     Run non-destructive environment diagnostics",
         "",
         "Engine subcommands (pass --help after any subcommand for native flags):",
@@ -193,7 +208,7 @@ def _print_help() -> None:
 
 
 def _cmd_list(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="appsec list", description="List all 25 CLI subcommands.")
+    parser = argparse.ArgumentParser(prog="appsec list", description="List all 28 CLI subcommands.")
     parser.add_argument("--json", action="store_true", help="Output structured JSON.")
     args = parser.parse_args(argv)
 

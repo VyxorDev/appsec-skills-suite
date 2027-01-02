@@ -27,7 +27,7 @@ license: MIT
 compatibility: "Requires Python 3.11+ and git (zero external dependencies)"
 metadata:
   author: "VyxorDev"
-  version: "2.7.0"
+  version: "2.8.0"
 ---
 
 # appsec-suite-bundle
@@ -47,6 +47,9 @@ Optional single-folder distribution of `VyxorDev/appsec-skills-suite`. All scrip
 | 3. Chain Discovery | `scripts/chain_graph.py` | `python scripts/shared/check_gates.py --stage chain --dir <audit_dir>` |
 | 4. Scrub & Repro | `scripts/scrub.py` | `python scripts/shared/check_gates.py --stage scrub --dir <audit_dir>` |
 | 5. SARIF Export | `scripts/shared/export_sarif.py` | `python scripts/shared/check_gates.py --stage sarif --dir <audit_dir>` |
+| 5B. Posture Matrix | `scripts/shared/map_frameworks.py` | `python scripts/shared/check_gates.py --stage posture --dir <audit_dir>` |
+| 5C. NHI Audit | `scripts/shared/audit_nhi.py` | `python scripts/shared/audit_nhi.py --repo <target_repo>` |
+| 5D. Dep Reachability | `scripts/shared/dep_reachability.py` | `python scripts/shared/dep_reachability.py --repo <target_repo>` |
 | 6. Teardown | `scripts/prepare_worktree.py cleanup` | Mandatory even if an earlier stage fails |
 
 ## References

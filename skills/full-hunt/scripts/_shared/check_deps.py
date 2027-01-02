@@ -242,6 +242,40 @@ def _parse_package_json(path: Path) -> list[tuple[str, str]]:
     return deps
 
 
+def _parse_package_lock_json(path: Path) -> list[tuple[str, str, str]]:
+    """Parse direct dependencies from package-lock.json (v2/v3). Returns (name, version, scope)."""
+    deps: list[tuple[str, str, str]] = []
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict):
+        return deps
+    packages = data.get("packages")
+    if isinstance(packages, dict) and isinstance(packages.get(""), dict):
+        root = packages[""]
+        for section, scope in (
+            ("dependencies", "runtime"),
+            ("devDependencies", "dev"),
+            ("optionalDependencies", "optional"),
+        ):
+            mapping = root.get(section)
+            if isinstance(mapping, dict):
+                for pkg, spec in sorted(mapping.items()):
+                    # Resolve exact installed version from packages["node_modules/<pkg>"] if present
+                    nm_entry = packages.get(f"node_modules/{pkg}")
+                    ver = str(nm_entry.get("version")) if isinstance(nm_entry, dict) and nm_entry.get("version") else str(spec)
+                    deps.append((str(pkg), ver, scope))
+        return deps
+    # v1 fallback: top-level dependencies with non-dev or dev flag
+    legacy = data.get("dependencies")
+    if isinstance(legacy, dict):
+        for pkg, meta in sorted(legacy.items()):
+            if not isinstance(meta, dict):
+                continue
+            ver = str(meta.get("version", ""))
+            scope = "dev" if meta.get("dev") is True else "runtime"
+            deps.append((str(pkg), ver, scope))
+    return deps
+
+
 def _parse_go_mod(path: Path) -> list[tuple[str, str]]:
     deps: list[tuple[str, str]] = []
     in_block = False
