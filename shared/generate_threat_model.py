@@ -63,7 +63,7 @@ def _utf8_stdio() -> None:
                 pass
 
 
-def generate_threat_model(repo: Path) -> tuple[dict[str, Any], str]:
+def generate_threat_model(repo: Path, framework: str | None = None) -> tuple[dict[str, Any], str]:
     profile = profile_target(repo, None, None, "audit_out")
     taint = scan_repo_taint(repo, include_tests=False)
     cbom, cbom_findings = generate_cbom(repo, deterministic=True, include_tests=False)
@@ -170,6 +170,13 @@ def generate_threat_model(repo: Path) -> tuple[dict[str, Any], str]:
             md_lines.append(
                 f"{i}. **[{item.get('severity', 'info').upper()}] `{item.get('rule_id')}`** ({item.get('stride')}) — {item.get('title')} (`{item.get('file', item.get('source', ''))}`)"
             )
+    if framework and framework != "none":
+        from map_frameworks import map_findings_to_frameworks, render_markdown  # noqa: E402
+
+        posture_fw = map_findings_to_frameworks(all_findings, repo_name=repo.name, framework=framework)
+        dossier["agentic_posture"] = {k: v for k, v in posture_fw.items() if k != "findings"}
+        md_lines.append("")
+        md_lines.append(render_markdown(posture_fw))
     md_lines.append("")
     return dossier, "\n".join(md_lines)
 
@@ -180,6 +187,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", required=True, help="Target repository directory.")
     parser.add_argument("--out-md", required=True, help="Output Markdown dossier path.")
     parser.add_argument("--out-json", required=True, help="Output JSON dossier path.")
+    parser.add_argument(
+        "--framework",
+        default="none",
+        choices=("none", "owasp-agentic-2026", "nist-ai-ssdf", "all"),
+        help="Optional OWASP Agentic / NIST AI SSDF framework posture section.",
+    )
     args = parser.parse_args(argv)
 
     repo = Path(args.repo).resolve()
@@ -187,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: repo directory not found: {repo}", file=sys.stderr)
         return 1
 
-    dossier, md = generate_threat_model(repo)
+    dossier, md = generate_threat_model(repo, framework=args.framework if args.framework != "none" else None)
     md_path = Path(args.out_md).resolve()
     md_path.parent.mkdir(parents=True, exist_ok=True)
     md_path.write_text(md, encoding="utf-8")
