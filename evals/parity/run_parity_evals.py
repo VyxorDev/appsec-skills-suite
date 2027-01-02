@@ -338,6 +338,45 @@ def main() -> int:
         assert len(go_cands) == 1 and go_cands[0]["line_start"] == 5, f"Unexpected Go candidates: {go_cands}"
         results.append(("PASS", "variant_helper.py --strip-comments ignored Go comments and caught line 5 call"))
 
+        # 6. Structured capability & detection parity matrix (derived live from rule packs and MCP server)
+        packs_dir = REPO_ROOT / "shared" / "rule_packs"
+        pack_counts = {
+            pf.stem: len(json.loads(pf.read_text(encoding="utf-8")))
+            for pf in sorted(packs_dir.glob("*.json"))
+        }
+        mcp_text = (REPO_ROOT / "shared" / "mcp_server.py").read_text(encoding="utf-8")
+        has_aibom = (REPO_ROOT / "shared" / "generate_aibom.py").is_file()
+        has_cbom = (REPO_ROOT / "shared" / "generate_cbom.py").is_file()
+        parity_matrix = {
+            "traditional_sast_equivalent": {
+                "web_api": pack_counts.get("web_api", 0),
+                "js_ts_frontend": pack_counts.get("js_ts_frontend", 0),
+                "systems_go_rust": pack_counts.get("systems_go_rust", 0),
+                "c_ffi_memory": pack_counts.get("c_ffi_memory", 0),
+                "cicd_iac": pack_counts.get("cicd_iac", 0),
+                "cli_parsers": pack_counts.get("cli_parsers", 0),
+            },
+            "unique_ai_agentic_coverage": {
+                "agent_supply_chain": pack_counts.get("agent_supply_chain", 0),
+                "agentic_code": pack_counts.get("agentic_code", 0),
+                "mcp_poisoning_audit": "audit_mcp_tools" in mcp_text,
+                "aibom_cyclonedx_1_7": has_aibom,
+                "cbom_pqc_readiness": has_cbom,
+            },
+        }
+        assert all(v >= 15 for k, v in parity_matrix["traditional_sast_equivalent"].items() if k in ("js_ts_frontend", "cicd_iac", "cli_parsers")), parity_matrix
+        assert parity_matrix["unique_ai_agentic_coverage"]["agent_supply_chain"] >= 15, parity_matrix
+        assert parity_matrix["unique_ai_agentic_coverage"]["mcp_poisoning_audit"] is True
+        assert parity_matrix["unique_ai_agentic_coverage"]["aibom_cyclonedx_1_7"] is True
+        assert parity_matrix["unique_ai_agentic_coverage"]["cbom_pqc_readiness"] is True
+        matrix_out = Path(__file__).resolve().parent / ".tmp" / "parity_matrix.json"
+        matrix_out.write_text(json.dumps(parity_matrix, indent=2) + "\n", encoding="utf-8")
+        results.append((
+            "PASS",
+            f"parity matrix verified (trad={sum(parity_matrix['traditional_sast_equivalent'].values())} rules, "
+            f"ai_agentic={pack_counts.get('agent_supply_chain', 0) + pack_counts.get('agentic_code', 0)} rules + MCP/AIBOM/CBOM)",
+        ))
+
         for status_lbl, msg in results:
             print(f"{status_lbl}: {msg}")
         print(f"ALL {len(results)} EVAL CHECKS PASSED")
