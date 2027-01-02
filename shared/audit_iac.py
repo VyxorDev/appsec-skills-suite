@@ -58,6 +58,35 @@ def _audit_dockerfile(text: str, rel: str) -> list[dict[str, Any]]:
     return findings
 
 
+def _check_dockerignore(full: Path, text: str, rel: str) -> list[dict[str, Any]]:
+    if re.search(r"(?im)^\s*(?:COPY|ADD)\s+(?:--[^\s]+\s+)*\.\s+\.", text):
+        if not (full.parent / ".dockerignore").is_file():
+            return [{
+                "rule_id": "IAC-DOCK-DOCKERIGNORE-001",
+                "severity": "medium",
+                "cwe": "CWE-200",
+                "file": rel,
+                "line": 1,
+                "title": "COPY/ADD . . used without a sibling .dockerignore (risks leaking .git/.env/secrets into image layers)",
+            }]
+    return []
+
+
+def _check_yaml_anchor_bomb(text: str, rel: str) -> list[dict[str, Any]]:
+    anchors = re.findall(r"&[A-Za-z0-9_-]+", text)
+    aliases = re.findall(r"\*[A-Za-z0-9_-]+", text)
+    if len(anchors) >= 5 and len(aliases) >= 12:
+        return [{
+            "rule_id": "IAC-YAML-BOMB-001",
+            "severity": "high",
+            "cwe": "CWE-776",
+            "file": rel,
+            "line": 1,
+            "title": f"Potential YAML anchor/alias bomb ({len(anchors)} anchors, {len(aliases)} aliases)",
+        }]
+    return []
+
+
 def _audit_k8s_or_compose(text: str, rel: str) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     is_k8s = "apiVersion:" in text and "kind:" in text
@@ -83,21 +112,40 @@ def _audit_k8s_or_compose(text: str, rel: str) -> list[dict[str, Any]]:
         findings.append(
             {"rule_id": "IAC-K8S-ROOT-001", "severity": "high", "file": rel, "line": 1, "title": "securityContext declared without readOnlyRootFilesystem: true"}
         )
+    # Plaintext secrets inside ConfigMap data blocks
+    for doc in re.split(r"^---\s*$", text, flags=re.MULTILINE):
+        if re.search(r"^\s*kind\s*:\s*ConfigMap\b", doc, re.MULTILINE):
+            in_data = False
+            for offset, raw_ln in enumerate(doc.splitlines()):
+                if re.match(r"^data\s*:", raw_ln):
+                    in_data = True
+                    continue
+                if in_data and raw_ln and not raw_ln.startswith((" ", "\t")):
+                    in_data = False
+                if in_data and re.search(r"(?i)\b[A-Z0-9_]*(?:PASSWORD|SECRET|API_?KEY|TOKEN|PRIVATE_?KEY)[A-Z0-9_]*\s*:\s*[\"']?[A-Za-z0-9/+_=.-]{8,}", raw_ln):
+                    findings.append({
+                        "rule_id": "IAC-K8S-CM-SECRET-001",
+                        "severity": "high",
+                        "cwe": "CWE-312",
+                        "file": rel,
+                        "line": max(1, offset + 1),
+                        "title": "Plaintext secret-like key stored in Kubernetes ConfigMap instead of Secret",
+                    })
     return findings
 
 
 def _audit_terraform(text: str, rel: str) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
-    # Check ingress blocks with dangerous port + 0.0.0.0/0 or ::/0
+    # Check ingress blocks with non-443 port + 0.0.0.0/0 or ::/0
     for m in re.finditer(r"ingress\s*\{([^}]*)\}", text, re.DOTALL):
         block = m.group(1)
         if "0.0.0.0/0" in block or "::/0" in block:
             ports = set(re.findall(r"(?:from_port|to_port)\s*=\s*(\d+)", block))
-            exposed = sorted(ports & DANGEROUS_PORTS)
+            exposed = sorted(p for p in ports if p != "443")
             if exposed:
                 line_no = text.count("\n", 0, m.start()) + 1
                 findings.append(
-                    {"rule_id": "IAC-TF-NET-001", "severity": "high", "file": rel, "line": line_no, "title": f"Public ingress exposure on sensitive port(s): {','.join(exposed)}"}
+                    {"rule_id": "IAC-TF-NET-001", "severity": "high", "file": rel, "line": line_no, "title": f"Public ingress exposure on non-443 port(s): {','.join(exposed)}"}
                 )
     for idx, line in enumerate(text.splitlines(), start=1):
         stripped = line.strip()
@@ -110,6 +158,20 @@ def _audit_terraform(text: str, rel: str) -> list[dict[str, Any]]:
         if re.search(r"(?:storage_)?encrypted\s*=\s*false\b", stripped):
             findings.append(
                 {"rule_id": "IAC-TF-ENC-001", "severity": "medium", "file": rel, "line": idx, "title": f"Encryption explicitly disabled: {stripped}"}
+            )
+        if re.search(r'(?i)(?:principal\s*=\s*\\?"\*\\?"|\\?"(?:AWS|Principal)\\?"\s*:\s*\\?"\*\\?")', stripped):
+            findings.append(
+                {"rule_id": "IAC-TF-IAM-PRINCIPAL-001", "severity": "critical", "cwe": "CWE-284", "file": rel, "line": idx, "title": f"Wildcard IAM Principal '*' exposes resource broadly: {stripped}"}
+            )
+    # Flag aws_ebs_volume / aws_db_instance missing encrypted/storage_encrypted = true
+    for m in re.finditer(r'resource\s+"(aws_ebs_volume|aws_db_instance)"\s+"([^"]+)"\s*\{', text):
+        rtype, rname = m.group(1), m.group(2)
+        nxt = text.find('\nresource "', m.end())
+        blk = text[m.start() : (nxt if nxt != -1 else len(text))]
+        if not re.search(r"(?:storage_)?encrypted\s*=\s*true\b", blk) and not re.search(r"(?:storage_)?encrypted\s*=\s*false\b", blk):
+            line_no = text.count("\n", 0, m.start()) + 1
+            findings.append(
+                {"rule_id": "IAC-TF-ENC-001", "severity": "medium", "cwe": "CWE-311", "file": rel, "line": line_no, "title": f"{rtype}.{rname} does not enable encryption at rest"}
             )
     return findings
 
@@ -502,7 +564,9 @@ def audit_iac_repo(repo: Path, include_tests: bool = False) -> tuple[list[dict[s
             low = fname.lower()
             if low == "dockerfile" or low.startswith("dockerfile.") or low.endswith(".dockerfile"):
                 files_checked += 1
-                findings.extend(_audit_dockerfile(full.read_text(encoding="utf-8", errors="replace"), rel))
+                dtext = full.read_text(encoding="utf-8", errors="replace")
+                findings.extend(_audit_dockerfile(dtext, rel))
+                findings.extend(_check_dockerignore(full, dtext, rel))
             elif low.endswith(".tf"):
                 files_checked += 1
                 text = full.read_text(encoding="utf-8", errors="replace")
@@ -510,11 +574,24 @@ def audit_iac_repo(repo: Path, include_tests: bool = False) -> tuple[list[dict[s
                 findings.extend(_audit_terraform(text, rel))
             elif low.endswith((".yml", ".yaml")):
                 text = full.read_text(encoding="utf-8", errors="replace")
+                findings.extend(_check_yaml_anchor_bomb(text, rel))
                 if ("apiVersion:" in text and "kind:" in text) or re.search(r"^services\s*:", text, re.MULTILINE):
                     files_checked += 1
                     if "apiVersion:" in text and "kind:" in text:
                         k8s_docs.append((rel, text))
                     findings.extend(_audit_k8s_or_compose(text, rel))
+    if k8s_docs:
+        has_workload = any(re.search(r"^\s*kind\s*:\s*(?:Deployment|StatefulSet|DaemonSet|Pod)\b", t, re.MULTILINE) for _, t in k8s_docs)
+        has_netpol = any(re.search(r"^\s*kind\s*:\s*NetworkPolicy\b", t, re.MULTILINE) for _, t in k8s_docs)
+        if has_workload and not has_netpol:
+            findings.append({
+                "rule_id": "IAC-K8S-NETPOL-001",
+                "severity": "medium",
+                "cwe": "CWE-284",
+                "file": k8s_docs[0][0],
+                "line": 1,
+                "title": "Kubernetes workload manifests found without any NetworkPolicy definition",
+            })
     if k8s_docs or tf_files:
         findings.extend(_analyze_rbac_and_iam_escalation(k8s_docs, tf_files))
     return findings, files_checked

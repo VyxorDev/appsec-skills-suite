@@ -185,6 +185,58 @@ def _scan_staged(repo: Path) -> tuple[list[dict[str, Any]], int]:
     return findings, len(files_seen)
 
 
+def scan_git_history(repo: Path, max_commits: int = 50) -> tuple[list[dict[str, Any]], int]:
+    """Scan commit diffs (not just HEAD) for leaked credentials removed in later commits."""
+    proc = subprocess.run(
+        ["git", "log", "-p", "-U0", "--no-color", "-n", str(max(1, max_commits))],
+        cwd=repo,
+        shell=False,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise ValueError((proc.stderr or proc.stdout or "git log failed").strip())
+
+    findings: list[dict[str, Any]] = []
+    cur_commit = ""
+    cur_file: str | None = None
+    cur_line = 1
+    commits_seen: set[str] = set()
+    seen_hits: set[tuple[str, str, str]] = set()
+    for line in proc.stdout.splitlines():
+        if line.startswith("commit ") and len(line) >= 14:
+            cur_commit = line.split()[1][:12]
+            commits_seen.add(cur_commit)
+            cur_file = None
+        elif line.startswith("+++ "):
+            raw = line[4:].strip()
+            if raw == "/dev/null":
+                cur_file = None
+            else:
+                if raw.startswith("b/"):
+                    raw = raw[2:]
+                cur_file = raw.strip('"').replace("\\", "/").lstrip("./")
+        elif line.startswith("@@ ") and cur_file is not None:
+            hm = re.search(r"\+(\d+)", line)
+            cur_line = int(hm.group(1)) if hm else 1
+        elif line.startswith("+") and not line.startswith("+++") and cur_file is not None:
+            if cur_file.rsplit("/", 1)[-1] not in EXCLUDED_FILES:
+                hits = _scan_lines([line[1:]], cur_file, start_line_offset=cur_line - 1)
+                for h in hits:
+                    key = (cur_file, h["rule_id"], h["redacted"])
+                    if key in seen_hits:
+                        continue
+                    seen_hits.add(key)
+                    h["commit"] = cur_commit
+                    h["title"] = f"[history:{cur_commit}] {h['title']}"
+                    findings.append(h)
+            cur_line += 1
+    return findings, len(commits_seen)
+
+
 def scan_repo_secrets(repo: Path, include_tests: bool = False) -> tuple[list[dict[str, Any]], int]:
     findings: list[dict[str, Any]] = []
     files_scanned = 0
@@ -217,6 +269,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Context-aware secrets & Shannon entropy scanner with strict redaction.")
     parser.add_argument("--repo", required=True, help="Target repository directory.")
     parser.add_argument("--staged", action="store_true", help="Scan only staged git diff (--cached) added lines.")
+    parser.add_argument("--history", action="store_true", help="Scan git commit history diffs for previously leaked credentials.")
+    parser.add_argument("--max-commits", type=int, default=50, help="Max commits to inspect with --history (default: 50).")
     parser.add_argument("--include-tests", action="store_true", help="Include evals/ and tests/ directories.")
     parser.add_argument("--out", help="Optional output JSON report path.")
     parser.add_argument(
@@ -233,7 +287,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        if args.staged:
+        if args.history:
+            findings, files_scanned = scan_git_history(repo, max_commits=int(args.max_commits))
+        elif args.staged:
             findings, files_scanned = _scan_staged(repo)
         else:
             findings, files_scanned = scan_repo_secrets(repo, include_tests=bool(args.include_tests))

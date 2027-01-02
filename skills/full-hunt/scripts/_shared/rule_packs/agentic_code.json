@@ -139,5 +139,59 @@
     ],
     "remediation_hint": "Use safetensors.torch.load_file() or pass weights_only=True to torch.load().",
     "remediation": "Use safetensors.torch.load_file() or pass weights_only=True to torch.load()."
+  },
+  {
+    "id": "ASI-PROMPT-SECRET-001",
+    "title": "Raw secret or environment variable interpolated into LLM system prompt or tool description",
+    "category": "prompt-secret-leak",
+    "default_severity": "critical",
+    "cwe": "CWE-200",
+    "owasp_agentic": "ASI01",
+    "file_globs": ["*.py", "*.js", "*.ts"],
+    "pattern": "(?:system_prompt|tool_description)[^\\n]{0,90}(?:os\\.environ|os\\.getenv|process\\.env|\\b(?:api_key|db_password|secret_key|auth_token)\\b)",
+    "exclude_guard": "(?:redact|mask_secret|placeholder)",
+    "capability_provides": ["leak_session_token"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can prompt injection coax the model into echoing this secret back to the user?"
+    ],
+    "remediation_hint": "Never embed secrets or raw env vars in prompts/tool descriptions; inject credentials server-side inside tool execution.",
+    "remediation": "Never embed secrets or raw env vars in prompts/tool descriptions; inject credentials server-side inside tool execution."
+  },
+  {
+    "id": "ASI-LOOP-002",
+    "title": "Agent retry/call loop missing timeout, max_retries, or token/spend cap",
+    "category": "agentic-unbounded-loop",
+    "default_severity": "medium",
+    "cwe": "CWE-770",
+    "owasp_agentic": "ASI08",
+    "file_globs": ["*.py", "*.js", "*.ts"],
+    "pattern": "\\b(?:retry_agent|agent_retry|call_llm_loop)\\s*\\(",
+    "exclude_guard": "(?:max_retries|max_tokens|budget|timeout\\s*=)",
+    "capability_provides": ["dos"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Are retry count, timeout, and max_tokens/cost caps enforced on this agent loop?"
+    ],
+    "remediation_hint": "Pass explicit max_retries, timeout, and max_tokens/cost budget caps to agent retry helpers.",
+    "remediation": "Pass explicit max_retries, timeout, and max_tokens/cost budget caps to agent retry helpers."
+  },
+  {
+    "id": "ASI-MEM-ISO-001",
+    "title": "Vector/KV store query missing tenant or user namespace scoping",
+    "category": "agentic-memory-isolation",
+    "default_severity": "high",
+    "cwe": "CWE-639",
+    "owasp_agentic": "ASI06",
+    "file_globs": ["*.py", "*.js", "*.ts"],
+    "pattern": "\\b(?:similarity_search|vectorstore\\.query|collection\\.query)\\s*\\(",
+    "exclude_guard": "(?:tenant_id|namespace|user_id|filter\\s*=|where\\s*=)",
+    "capability_provides": ["leak_config_meta"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Does this retrieval query filter strictly by the authenticated tenant_id/user_id namespace?"
+    ],
+    "remediation_hint": "Pass an explicit tenant_id/user_id filter or isolated namespace on every vector/KV query.",
+    "remediation": "Pass an explicit tenant_id/user_id filter or isolated namespace on every vector/KV query."
   }
 ]

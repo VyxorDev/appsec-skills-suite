@@ -562,10 +562,16 @@ def build_sarif(
             if isinstance(nist_ssdf, str) and nist_ssdf.strip():
                 for ctrl in [c.strip() for c in nist_ssdf.split(",") if c.strip()]:
                     tags.append(f"nist/ai-ssdf/{ctrl.upper()}")
+            help_uri = f"{TOOL_INFO_URI}#rule-{rule_id.replace('/', '-')}"
+            if isinstance(cwe, str) and cwe.upper().startswith("CWE-"):
+                cwe_num = cwe.split("-", 1)[1].strip()
+                if cwe_num.isdigit():
+                    help_uri = f"https://cwe.mitre.org/data/definitions/{cwe_num}.html"
             rules_by_id[rule_id] = {
                 "id": rule_id,
                 "shortDescription": {"text": f"{skill_source}: {category_tag}"},
-                "help": {"text": str(remediation), "markdown": f"**Remediation:** {remediation}"},
+                "helpUri": help_uri,
+                "help": {"text": str(remediation), "markdown": f"**Remediation:** {remediation}\n\nReference: {help_uri}"},
                 "properties": {
                     "security-severity": score_str,
                     "tags": tags,
@@ -723,6 +729,11 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="Optional repository directory to enrich findings with git-blame authors.",
     )
+    parser.add_argument(
+        "--step-summary",
+        action="store_true",
+        help="Append Markdown summary table to $GITHUB_STEP_SUMMARY (when set).",
+    )
     args = parser.parse_args(argv)
 
     input_path = Path(args.input)
@@ -809,6 +820,15 @@ def main(argv: list[str] | None = None) -> int:
         comments_path = Path(args.emit_pr_comments).resolve()
         comments_path.parent.mkdir(parents=True, exist_ok=True)
         comments_path.write_text(json.dumps(comments, indent=2) + "\n", encoding="utf-8")
+    if args.step_summary:
+        import os as _os
+
+        sum_path = _os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+        if sum_path:
+            sp = Path(sum_path)
+            sp.parent.mkdir(parents=True, exist_ok=True)
+            with sp.open("a", encoding="utf-8") as fh:
+                fh.write(build_markdown_report(records, title=f"{args.category} Summary"))
     rule_count = len(sarif["runs"][0]["tool"]["driver"]["rules"])
     print(f"EXPORTED: rules={rule_count} results={len(records)} out={output_path}")
     return 0

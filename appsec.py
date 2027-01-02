@@ -218,6 +218,9 @@ def _print_help() -> None:
         "  watch               Lightweight mtime watcher re-scanning modified files as you code",
         "  validate-rules      Validate built-in packs and custom .appsec.toml rules (+ ReDoS check)",
         "  fuzz-rules          Mutate rule fixtures (case/ws/comments/quotes/CRLF) to detect brittle regexes",
+        "  mcp-drift           Verify local/repo MCP config files against committed mcp-tools.lock.json",
+        "  rule new            Scaffold a custom rule JSON entry + paired vulnerable/patched fixtures",
+        "  completions         Generate zero-dep bash, zsh, or powershell tab-completion scripts",
         "  exit-codes [--json] Print standardized deterministic exit-code matrix (0/1/2/3)",
         "",
         "Engine subcommands (pass --help after any subcommand for native flags):",
@@ -651,6 +654,7 @@ def _cmd_audit(argv: list[str]) -> int:
     parser.add_argument("--no-cache", action="store_true", help="Disable incremental cache.")
     parser.add_argument("--timings", action="store_true", help="Print scan timing telemetry.")
     parser.add_argument("--blame-owners", action="store_true", help="Enrich findings with git-blame last commit authors.")
+    parser.add_argument("--step-summary", action="store_true", help="Append Markdown summary table to $GITHUB_STEP_SUMMARY.")
     parser.add_argument("--strict", action="store_true", help="Exit 3 if expired/invalid baseline entries exist.")
     parser.add_argument("--attest", default="", help="Optional path to emit a signed SHA-256 audit attestation manifest.")
     parser.add_argument("--hmac-key-env", default="", help="Optional env var name containing HMAC-SHA256 signing key for --attest.")
@@ -791,6 +795,14 @@ def _cmd_audit(argv: list[str]) -> int:
                 "timings": telemetry,
             }
             out_path.write_text(json.dumps(json_obj, indent=2) + "\n", encoding="utf-8")
+
+        if args.step_summary:
+            sum_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+            if sum_path:
+                sp = Path(sum_path)
+                sp.parent.mkdir(parents=True, exist_ok=True)
+                with sp.open("a", encoding="utf-8") as fh:
+                    fh.write(build_markdown_report(merged, title=f"AppSec Audit — {repo.name}"))
 
         if args.attest:
             att = _write_attestation(
@@ -1297,6 +1309,117 @@ def _cmd_fuzz_rules(argv: list[str]) -> int:
     return 0
 
 
+def _cmd_mcp_drift(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec mcp-drift", description="Check local/repo MCP configs against committed lockfile hashes.")
+    parser.add_argument("--repo", default=".", help="Repository directory to scan for MCP configs.")
+    parser.add_argument("--lockfile", default="mcp-tools.lock.json", help="Path to committed MCP lockfile.")
+    parser.add_argument("--include-home", action="store_true", help="Also inspect ~/.cursor/mcp.json.")
+    parser.add_argument("--write-lock", action="store_true", help="Create/update lockfile from discovered MCP configs.")
+    parser.add_argument("--json", action="store_true", help="Emit JSON report.")
+    args = parser.parse_args(argv)
+
+    repo = Path(args.repo).resolve()
+    lock_p = Path(args.lockfile).resolve() if Path(args.lockfile).is_absolute() else (repo / args.lockfile).resolve()
+    candidates = [repo / ".mcp.json", repo / "mcp_config.json", repo / ".cursor" / "mcp.json"]
+    if args.include_home:
+        candidates.append(Path.home() / ".cursor" / "mcp.json")
+    found = [p for p in candidates if p.is_file()]
+
+    cur_hashes: dict[str, str] = {}
+    for p in found:
+        label = p.relative_to(repo).as_posix() if p.is_relative_to(repo) else f"home:{p.name}"
+        cur_hashes[label] = _sha256_file(p)
+
+    if args.write_lock:
+        lock_p.parent.mkdir(parents=True, exist_ok=True)
+        lock_p.write_text(json.dumps({"schema_version": "1.0", "configs": cur_hashes}, indent=2) + "\n", encoding="utf-8")
+        print(f"MCP_DRIFT_LOCKED: configs={len(cur_hashes)} out={lock_p}")
+        return 0
+
+    if not lock_p.is_file():
+        print(f"ERROR: lockfile not found: {lock_p}", file=sys.stderr)
+        return 1
+    expected = json.loads(lock_p.read_text(encoding="utf-8")).get("configs", {})
+    drifted = sorted(k for k in set(expected) & set(cur_hashes) if expected[k] != cur_hashes[k])
+    added = sorted(set(cur_hashes) - set(expected))
+    removed = sorted(set(expected) - set(cur_hashes))
+    ok = not (drifted or added or removed)
+    rep = {"schema_version": "1.0.0", "ok": ok, "drifted": drifted, "added": added, "removed": removed}
+    if args.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        print(f"MCP_DRIFT: status={'PASS' if ok else 'DRIFT'} drifted={len(drifted)} added={len(added)} removed={len(removed)}")
+    return 0 if ok else 3
+
+
+def _cmd_rule(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help"):
+        print("usage: appsec rule new --id RULE-001 --title '...' --severity high --cwe CWE-79 --pattern '...' --ext py --out-dir <dir>")
+        return 0
+    if argv[0] != "new":
+        print(f"ERROR: unknown rule subcommand {argv[0]!r} (expected 'new').", file=sys.stderr)
+        return 2
+    parser = argparse.ArgumentParser(prog="appsec rule new", description="Scaffold a rule JSON entry and paired vulnerable/patched regression fixtures.")
+    parser.add_argument("--id", required=True, help="Rule ID (e.g. ORG-PY-001).")
+    parser.add_argument("--title", required=True, help="Short rule title.")
+    parser.add_argument("--category", default="custom-security", help="Rule category.")
+    parser.add_argument("--severity", default="medium", choices=("info", "low", "medium", "high", "critical"), help="Default severity.")
+    parser.add_argument("--cwe", default="CWE-20", help="CWE identifier (e.g. CWE-79).")
+    parser.add_argument("--pattern", required=True, help="Regex pattern.")
+    parser.add_argument("--ext", default="py", help="Fixture file extension without dot (default: py).")
+    parser.add_argument("--out-dir", required=True, help="Directory to write rule JSON and fixtures.")
+    args = parser.parse_args(argv[1:])
+
+    try:
+        re.compile(args.pattern)
+    except re.error as exc:
+        print(f"ERROR: invalid regex pattern: {exc}", file=sys.stderr)
+        return 1
+
+    out_dir = Path(args.out_dir).resolve()
+    rule_dir = out_dir / args.id
+    rule_dir.mkdir(parents=True, exist_ok=True)
+    ext = args.ext.lstrip(".")
+    rule_obj = {
+        "id": args.id,
+        "title": args.title,
+        "category": args.category,
+        "default_severity": args.severity,
+        "file_globs": [f"*.{ext}"],
+        "pattern": args.pattern,
+        "exclude_guard": None,
+        "capability_provides": [],
+        "capability_requires": [],
+        "triage_questions": [f"Is this {args.id} match reachable from untrusted input?"],
+        "remediation_hint": f"Remediate {args.title}.",
+        "cwe": args.cwe,
+    }
+    (rule_dir / f"{args.id}.json").write_text(json.dumps(rule_obj, indent=2) + "\n", encoding="utf-8")
+    (rule_dir / f"vulnerable.{ext}").write_text(f"// TODO: add sample matching /{args.pattern}/\n" if ext in ("js", "ts", "go", "rs", "java", "c") else f"# TODO: add sample matching /{args.pattern}/\n", encoding="utf-8")
+    (rule_dir / f"patched.{ext}").write_text(f"// TODO: add safe remediated sample\n" if ext in ("js", "ts", "go", "rs", "java", "c") else "# TODO: add safe remediated sample\n", encoding="utf-8")
+    print(f"RULE_SCAFFOLDED: id={args.id} dir={rule_dir}")
+    return 0
+
+
+def _cmd_completions(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec completions", description="Generate zero-dependency shell completion scripts.")
+    parser.add_argument("shell", choices=("bash", "zsh", "powershell"), help="Target shell.")
+    args = parser.parse_args(argv)
+    all_cmds = sorted(
+        set(COMMAND_REGISTRY.keys())
+        | {"list", "doctor", "init", "audit", "baseline", "attest", "sarif-diff", "watch", "validate-rules", "fuzz-rules", "mcp-drift", "rule", "completions", "exit-codes"}
+    )
+    joined = " ".join(all_cmds)
+    if args.shell == "bash":
+        print(f'_appsec_completions() {{\n  local cur="${{COMP_WORDS[COMP_CWORD]}}"\n  COMPREPLY=( $(compgen -W "{joined}" -- "$cur") )\n}}\ncomplete -F _appsec_completions appsec')
+    elif args.shell == "zsh":
+        print(f'#compdef appsec\n_appsec() {{\n  local -a cmds\n  cmds=({joined})\n  _describe "command" cmds\n}}\n_appsec "$@"')
+    else:
+        ps_list = ", ".join(f"'{c}'" for c in all_cmds)
+        print(f"Register-ArgumentCompleter -Native -CommandName appsec -ScriptBlock {{\n  param($wordToComplete, $commandAst, $cursorPosition)\n  @({ps_list}) | Where-Object {{ $_ -like \"$wordToComplete*\" }} | ForEach-Object {{ [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) }}\n}}")
+    return 0
+
+
 def _dispatch_module(subcmd: str, remaining_args: list[str]) -> int:
     spec = COMMAND_REGISTRY[subcmd]
     shared_dir = _resolve_shared_dir()
@@ -1381,6 +1504,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == "fuzz-rules":
         return _cmd_fuzz_rules(rest)
+
+    if cmd == "mcp-drift":
+        return _cmd_mcp_drift(rest)
+
+    if cmd == "rule":
+        return _cmd_rule(rest)
+
+    if cmd == "completions":
+        return _cmd_completions(rest)
 
     if cmd == "exit-codes":
         return _cmd_exit_codes(rest)

@@ -95,6 +95,30 @@ def audit_workflow_text(text: str, rel: str) -> list[dict[str, Any]]:
                 }
             )
 
+        # CI cache-poisoning: untrusted event/branch/input expression in cache key or restore-keys
+        if re.search(r"^\s*(?:key|restore-keys)\s*:", line) and re.search(r"\$\{\{\s*(?:github\.event\.|github\.head_ref|inputs\.)", line):
+            findings.append(
+                {
+                    "rule_id": "GHA-CACHE-KEY-001",
+                    "severity": "high",
+                    "cwe": "CWE-494",
+                    "file": rel,
+                    "line": idx,
+                    "title": "Untrusted PR/event/input expression inside actions/cache key (cache poisoning risk)",
+                }
+            )
+        if has_prt and re.search(r"actions/cache@", line):
+            findings.append(
+                {
+                    "rule_id": "GHA-CACHE-SCOPE-001",
+                    "severity": "high",
+                    "cwe": "CWE-494",
+                    "file": rel,
+                    "line": idx,
+                    "title": "actions/cache used inside pull_request_target workflow (cross-trust cache poisoning risk)",
+                }
+            )
+
         um = USES_RE.match(line)
         if um:
             ref = um.group(1)

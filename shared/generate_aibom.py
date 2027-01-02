@@ -230,14 +230,84 @@ def generate_aibom(
     }
 
 
+def diff_sboms(old_bom: dict[str, Any], new_bom: dict[str, Any]) -> dict[str, Any]:
+    """Compare two CycloneDX 1.7 BOMs for added, removed, upgraded packages and license shifts."""
+    def _index(bom: dict[str, Any]) -> dict[str, dict[str, str]]:
+        idx: dict[str, dict[str, str]] = {}
+        for comp in bom.get("components", []) if isinstance(bom, dict) else []:
+            if not isinstance(comp, dict) or not comp.get("name"):
+                continue
+            key = str(comp.get("purl") or f"{comp.get('type', 'library')}:{comp['name']}").split("@", 1)[0]
+            lic_list: list[str] = []
+            for lic in comp.get("licenses", []) or []:
+                if isinstance(lic, dict):
+                    inner = lic.get("license") if isinstance(lic.get("license"), dict) else {}
+                    val = str(inner.get("id") or inner.get("name") or lic.get("expression") or "").strip()
+                    if val:
+                        lic_list.append(val)
+            idx[key] = {
+                "name": str(comp["name"]),
+                "version": str(comp.get("version") or ""),
+                "license": ",".join(sorted(set(lic_list))),
+            }
+        return idx
+
+    old_idx, new_idx = _index(old_bom), _index(new_bom)
+    added = [new_idx[k] for k in sorted(set(new_idx) - set(old_idx))]
+    removed = [old_idx[k] for k in sorted(set(old_idx) - set(new_idx))]
+    upgraded: list[dict[str, str]] = []
+    license_changes: list[dict[str, str]] = []
+    for k in sorted(set(old_idx) & set(new_idx)):
+        o, n = old_idx[k], new_idx[k]
+        if o["version"] != n["version"]:
+            upgraded.append({"name": n["name"], "from": o["version"], "to": n["version"]})
+        if o["license"] != n["license"]:
+            license_changes.append({"name": n["name"], "from": o["license"] or "unknown", "to": n["license"] or "unknown"})
+    return {
+        "schema_version": "1.0.0",
+        "added_count": len(added),
+        "removed_count": len(removed),
+        "upgraded_count": len(upgraded),
+        "license_change_count": len(license_changes),
+        "added": added,
+        "removed": removed,
+        "upgraded": upgraded,
+        "license_changes": license_changes,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     _utf8_stdio()
-    parser = argparse.ArgumentParser(description="Generate CycloneDX 1.7 AI/ML-BOM.")
-    parser.add_argument("--repo", required=True, help="Target repository directory.")
-    parser.add_argument("--out", required=True, help="Output CycloneDX 1.7 JSON path.")
+    parser = argparse.ArgumentParser(description="Generate CycloneDX 1.7 AI/ML-BOM or diff two SBOMs.")
+    parser.add_argument("--repo", default="", help="Target repository directory.")
+    parser.add_argument("--diff-sbom", nargs=2, metavar=("OLD_BOM", "NEW_BOM"), help="Compare two CycloneDX BOM JSON files.")
+    parser.add_argument("--out", default="", help="Output JSON path.")
     parser.add_argument("--deterministic", action="store_true", help="Emit byte-identical deterministic JSON.")
     parser.add_argument("--include-tests", action="store_true", help="Include evals/ and tests/ directories.")
     args = parser.parse_args(argv)
+
+    if args.diff_sbom:
+        old_p, new_p = Path(args.diff_sbom[0]).resolve(), Path(args.diff_sbom[1]).resolve()
+        if not old_p.is_file() or not new_p.is_file():
+            print(f"ERROR: SBOM file not found: {old_p} or {new_p}", file=sys.stderr)
+            return 1
+        diff = diff_sboms(
+            json.loads(old_p.read_text(encoding="utf-8-sig")),
+            json.loads(new_p.read_text(encoding="utf-8-sig")),
+        )
+        if args.out:
+            out_path = Path(args.out).resolve()
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(diff, indent=2) + "\n", encoding="utf-8")
+        print(
+            f"SBOM_DIFF: added={diff['added_count']} removed={diff['removed_count']} "
+            f"upgraded={diff['upgraded_count']} license_changes={diff['license_change_count']}"
+        )
+        return 0
+
+    if not args.repo or not args.out:
+        print("ERROR: supply --repo and --out, or --diff-sbom OLD NEW.", file=sys.stderr)
+        return 1
 
     repo = Path(args.repo).resolve()
     if not repo.is_dir():

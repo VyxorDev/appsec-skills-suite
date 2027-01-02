@@ -96,5 +96,21 @@
     ],
     "remediation_hint": "Replace eval/exec with ast.literal_eval or an explicit parser.",
     "cwe": "CWE-94"
+  },
+  {
+    "id": "CLI-BOMB-001",
+    "title": "Unbounded XML entity expansion (XXE) or YAML/JSON recursion risk in parser",
+    "category": "parser-dos",
+    "default_severity": "high",
+    "file_globs": ["*.py", "*.xml", "*.yml", "*.yaml"],
+    "pattern": "(?:<!ENTITY\\s+[A-Za-z0-9_]+|xml\\.etree\\.ElementTree\\.parse\\s*\\(|sys\\.setrecursionlimit\\s*\\(\\s*[0-9]{5,})",
+    "exclude_guard": "(?:defusedxml|resolve_entities\\s*=\\s*False)",
+    "capability_provides": ["dos"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can untrusted XML/YAML/JSON trigger billion-laughs expansion or recursion overflow?"
+    ],
+    "remediation_hint": "Use defusedxml for XML, disable DTD/entities, use yaml.safe_load with size limits, and avoid raising recursion limits.",
+    "cwe": "CWE-776"
   }
 ]

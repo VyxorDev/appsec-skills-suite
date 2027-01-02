@@ -329,5 +329,86 @@
     ],
     "remediation_hint": "Use json_decode() or pass ['allowed_classes' => false] to unserialize().",
     "cwe": "CWE-502"
+  },
+  {
+    "id": "WEB-JWT-001",
+    "title": "JWT misconfiguration (alg: none, disabled verify_exp/aud/iss/signature, or hardcoded HMAC secret)",
+    "category": "jwt-misconfiguration",
+    "default_severity": "critical",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.mjs", "*.cjs", "*.go"],
+    "pattern": "(?:[\"']alg[\"']\\s*[:=]\\s*[\"']none[\"']|algorithms\\s*=\\s*\\[\\s*[\"']none[\"']\\s*\\]|verify_(?:signature|exp|aud|iss)\\s*[\"']?\\s*[:=]\\s*False|ignoreExpiration\\s*:\\s*true|jwt\\.(?:encode|decode|sign|verify)\\s*\\([^\\n]{0,80}[\"'](?:secret|dev-secret|changeme|password|123456)[\"'])",
+    "exclude_guard": null,
+    "capability_provides": ["auth_bypass"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does JWT verification pin an asymmetric or strong random secret and enforce exp/aud/iss?"
+    ],
+    "remediation_hint": "Enforce explicit algorithms (never 'none'), verify exp/aud/iss/signature, and load signing keys from a secret manager.",
+    "cwe": "CWE-347"
+  },
+  {
+    "id": "WEB-PW-HASH-001",
+    "title": "Weak password hashing algorithm (MD5/SHA1/SHA256) used instead of Argon2/bcrypt/scrypt",
+    "category": "weak-password-hash",
+    "default_severity": "high",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.go"],
+    "pattern": "(?:hashlib\\.(?:md5|sha1|sha256)|crypto\\.createHash\\s*\\(\\s*[\"'](?:md5|sha1|sha256)[\"']\\)|(?:md5|sha1|sha256)\\.Sum(?:256)?\\s*\\()[^\\n]{0,80}(?:passw|pwd|passwd)",
+    "exclude_guard": "(?:bcrypt|argon2|scrypt|pbkdf2)",
+    "capability_provides": ["leak_session_token"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Is this hash used to store or verify user passwords?"
+    ],
+    "remediation_hint": "Use Argon2id, bcrypt, or scrypt with per-user random salts for password storage.",
+    "cwe": "CWE-916"
+  },
+  {
+    "id": "WEB-TIMING-001",
+    "title": "Non-constant-time secret/MAC/digest equality comparison (== / != / ===)",
+    "category": "timing-side-channel",
+    "default_severity": "medium",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.mjs", "*.cjs"],
+    "pattern": "\\b(?:expected_sig|expected_hmac|computed_hmac|provided_sig|signature|hmac_digest|mac_tag)\\s*(?:===?|!==?)\\s*[A-Za-z_][A-Za-z0-9_.]*",
+    "exclude_guard": "(?:compare_digest|timingSafeEqual|constant_time)",
+    "capability_provides": ["auth_bypass"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Are two cryptographic digests, HMACs, or signatures compared with == instead of constant-time compare?"
+    ],
+    "remediation_hint": "Use hmac.compare_digest() (Python) or crypto.timingSafeEqual() (Node.js) to compare signatures and digests.",
+    "cwe": "CWE-208"
+  },
+  {
+    "id": "WEB-COOKIE-001",
+    "title": "Insecure cookie flags or hardcoded session SECRET_KEY",
+    "category": "session-misconfiguration",
+    "default_severity": "high",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.go"],
+    "pattern": "(?:SECRET_KEY\\s*=\\s*[\"'][^\"']{4,}[\"']|httponly\\s*[:=]\\s*(?:False|false)|\\bhttpOnly\\s*:\\s*false|\\bSESSION_COOKIE_SECURE\\s*=\\s*False)",
+    "exclude_guard": "(?:os\\.getenv|os\\.environ|process\\.env|os\\.Getenv)",
+    "capability_provides": ["leak_session_token"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Are session cookies marked HttpOnly, Secure, and SameSite=Lax/Strict, and is SECRET_KEY loaded from env?"
+    ],
+    "remediation_hint": "Load SECRET_KEY from environment/secret manager and set HttpOnly=true, Secure=true, SameSite=Lax/Strict.",
+    "cwe": "CWE-614"
+  },
+  {
+    "id": "WEB-WEBHOOK-001",
+    "title": "Webhook handler parses request payload without HMAC signature verification",
+    "category": "webhook-auth-missing",
+    "default_severity": "high",
+    "multiline": true,
+    "file_globs": ["*.py", "*.js", "*.ts"],
+    "pattern": "(?:webhook|stripe_hook|github_hook|slack_events)[\\s\\S]{0,120}?(?:request\\.get_json|req\\.body|json\\.loads)",
+    "exclude_guard": "(?:construct_event|Stripe-Signature|X-Hub-Signature|X-Slack-Signature|compare_digest|timingSafeEqual|verify_signature)",
+    "capability_provides": ["auth_bypass"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does this webhook endpoint verify the provider HMAC signature header before processing the body?"
+    ],
+    "remediation_hint": "Verify Stripe-Signature, X-Hub-Signature-256, or X-Slack-Signature using constant-time HMAC comparison before parsing.",
+    "cwe": "CWE-345"
   }
 ]

@@ -1329,6 +1329,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--file-timeout", type=float, default=DEFAULT_FILE_TIMEOUT_SEC, help="Per-file timeout budget in seconds (default: 5.0).")
     parser.add_argument("--timings", action="store_true", help="Print slowest files, slowest rules, and cache/size telemetry.")
     parser.add_argument("--strict", action="store_true", help="Deterministic strict mode: exit 3 if expired/invalid baseline entries exist.")
+    parser.add_argument("--report-suppressed", default="", help="Write dedicated JSON report of inline appsec-ignore suppressions with git-blame authors.")
     parser.add_argument("--out", required=True, help="Output path for candidates JSON.")
     parser.add_argument("--emit-cards", help="Optional path to write triage-cards.json array.")
     parser.add_argument("--emit-findings", help="Optional path to write schema-valid findings JSON array.")
@@ -1443,6 +1444,45 @@ def main(argv: list[str] | None = None) -> int:
     out_path = Path(args.out).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    if args.report_suppressed:
+        inline_items = [s for s in suppressed_list if s.get("suppression_type") == "inline"]
+        enriched: list[dict[str, Any]] = []
+        for s in inline_items:
+            item = dict(s)
+            author = ""
+            rel_s = str(item.get("file") or "")
+            ln_s = int(item.get("line") or 0)
+            if rel_s and ln_s >= 1 and (repo / rel_s).is_file():
+                try:
+                    bp = subprocess.run(
+                        ["git", "blame", "-L", f"{ln_s},{ln_s}", "--porcelain", "--", rel_s],
+                        cwd=repo,
+                        shell=False,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        capture_output=True,
+                        timeout=5,
+                        check=False,
+                    )
+                    if bp.returncode == 0:
+                        for bl in bp.stdout.splitlines():
+                            if bl.startswith("author "):
+                                cand_a = bl[7:].strip()
+                                if cand_a.lower() != "not committed yet":
+                                    author = cand_a
+                                break
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            item["author"] = author
+            enriched.append(item)
+        sp_out = Path(args.report_suppressed).resolve()
+        sp_out.parent.mkdir(parents=True, exist_ok=True)
+        sp_out.write_text(
+            json.dumps({"schema_version": "1.0.0", "repo": repo_name, "inline_suppressed_count": len(enriched), "suppressions": enriched}, indent=2) + "\n",
+            encoding="utf-8",
+        )
 
     if args.emit_cards:
         cards_path = Path(args.emit_cards).resolve()

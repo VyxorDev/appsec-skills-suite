@@ -68,12 +68,13 @@ def main() -> int:
             "IAC-K8S-PRIV-001",
             "IAC-K8S-ROOT-001",
             "IAC-K8S-CAP-001",
+            "IAC-K8S-NETPOL-001",
             "IAC-TF-NET-001",
             "IAC-TF-PUB-001",
             "IAC-TF-ENC-001",
         }
         assert rules == expected, f"Expected {sorted(expected)}, got {sorted(rules)}"
-        print("PASS: all 9 Dockerfile/K8s/Terraform IaC rules verified")
+        print("PASS: all 10 Dockerfile/K8s/Terraform IaC rules verified")
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
