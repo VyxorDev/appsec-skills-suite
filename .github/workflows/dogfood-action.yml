@@ -27,12 +27,14 @@ jobs:
           baseline: .appsec-baseline.json
           fail-on: high
           sarif-output: dogfood-results.sarif
+          pr-comments-output: dogfood-pr-comments.json
 
-      - name: Verify workflows, IDE configs, secrets, and SHA256SUMS
+      - name: Verify workflows, IDE configs, secrets, benchmark, and SHA256SUMS
         run: |
           python shared/audit_workflows.py --repo . --fail-on high
           python shared/audit_agent_configs.py --repo . --fail-on high
           python shared/scan_secrets.py --repo . --fail-on high
+          python shared/benchmark.py --min-precision 0.8 --min-recall 0.8
           python scripts/build_checksums.py --verify
 
       - name: Upload SARIF 2.1.0 report

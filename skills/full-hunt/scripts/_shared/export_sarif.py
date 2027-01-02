@@ -18,7 +18,7 @@ from validate_finding import DEFAULT_SCHEMA_PATH, load_json, validate_finding  #
 
 SARIF_SCHEMA_URI = "https://json.schemastore.org/sarif-2.1.0.json"
 TOOL_NAME = "appsec-skills-suite"
-TOOL_VERSION = "2.8.0"
+TOOL_VERSION = "2.9.0"
 TOOL_INFO_URI = "https://github.com/VyxorDev/appsec-skills-suite"
 
 SEVERITY_TO_SECURITY_SCORE: dict[str, str] = {
