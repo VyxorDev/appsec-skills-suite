@@ -37,7 +37,7 @@ Actual output from this repo:
 
 ```text
 $ python appsec.py doctor
-DOCTOR: status=ok version=2.6.0 python=3.12.10 mode=repo-checkout packs=7 rules=38 schema_ok=True modules=25/25
+DOCTOR: status=ok version=2.7.0 python=3.12.10 mode=repo-checkout packs=8 rules=51 schema_ok=True modules=25/25
 
 $ python appsec.py posture --repo .
 POSTURE: score=100/100 checks_passed=6/6
@@ -150,7 +150,7 @@ jobs:
         with:
           fetch-depth: 0
       - id: appsec
-        uses: VyxorDev/appsec-skills-suite@v2.6.0
+        uses: VyxorDev/appsec-skills-suite@v2.7.0
         with:
           target: .
           fail-on: high
@@ -168,7 +168,7 @@ Defined in [.pre-commit-hooks.yaml](.pre-commit-hooks.yaml):
 ```yaml
 repos:
   - repo: https://github.com/VyxorDev/appsec-skills-suite
-    rev: v2.6.0
+    rev: v2.7.0
     hooks:
       - id: appsec-staged-scan
       - id: appsec-secrets

@@ -1,0 +1,405 @@
+[
+  {
+    "id": "CFFI-BUF-001",
+    "title": "Unbounded C string/buffer copy or read (gets/strcpy/strcat/sprintf/vsprintf)",
+    "category": "buffer-overflow",
+    "default_severity": "high",
+    "confidence": "high",
+    "file_globs": [
+      "*.c",
+      "*.h",
+      "*.cpp",
+      "*.cc",
+      "*.hpp"
+    ],
+    "pattern": "(?<![A-Za-z0-9_.])(?:gets|strcpy|strcat|sprintf|vsprintf)\\s*\\(",
+    "exclude_guard": null,
+    "capability_provides": [
+      "rce"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
+    "description": "Unbounded C library functions do not accept a destination capacity and can overflow stack or heap buffers when given oversized input.",
+    "triage_questions": [
+      "Can untrusted or variable-length input reach this buffer copy/format call?",
+      "Can it be replaced with a length-bounded alternative such as snprintf, fgets, or memcpy with explicit capacity checks?"
+    ],
+    "remediation_hint": "Replace gets/strcpy/strcat/sprintf/vsprintf with bounded equivalents (fgets, snprintf, vsnprintf, memcpy with explicit bounds checks).",
+    "remediation": "Replace gets/strcpy/strcat/sprintf/vsprintf with bounded equivalents (fgets, snprintf, vsnprintf, memcpy with explicit bounds checks).",
+    "cwe": "CWE-120",
+    "owasp": "A06:2025"
+  },
+  {
+    "id": "CFFI-BUF-002",
+    "title": "Unbounded %s specifier in scanf/fscanf/sscanf format string",
+    "category": "buffer-overflow",
+    "default_severity": "high",
+    "confidence": "high",
+    "file_globs": [
+      "*.c",
+      "*.h",
+      "*.cpp",
+      "*.cc",
+      "*.hpp"
+    ],
+    "pattern": "(?<![A-Za-z0-9_.])(?:s?scanf|fscanf)\\s*\\([^;\\n]*\"[^\"]*(?<!\\d)%s",
+    "exclude_guard": null,
+    "capability_provides": [
+      "rce"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
+    "description": "An unbounded %s conversion specifier in scanf/fscanf/sscanf reads bytes until whitespace without checking destination buffer capacity.",
+    "triage_questions": [
+      "Does the format string specify a maximum field width strictly smaller than the destination buffer (e.g., %63s)?",
+      "Can caller-controlled input overflow the target stack or heap array?"
+    ],
+    "remediation_hint": "Add an explicit field width limit to every %s specifier (e.g., %63s for a 64-byte buffer) or parse with fgets and bounded helpers.",
+    "remediation": "Add an explicit field width limit to every %s specifier (e.g., %63s for a 64-byte buffer) or parse with fgets and bounded helpers.",
+    "cwe": "CWE-120",
+    "owasp": "A06:2025"
+  },
+  {
+    "id": "CFFI-FMT-001",
+    "title": "Non-literal format string passed to printf/fprintf/snprintf/syslog",
+    "category": "format-string-injection",
+    "default_severity": "high",
+    "confidence": "high",
+    "file_globs": [
+      "*.c",
+      "*.h",
+      "*.cpp",
+      "*.cc",
+      "*.hpp"
+    ],
+    "pattern": "(?<![A-Za-z0-9_.])(?:printf\\s*\\(\\s*(?!\\s*\")(?!const\\s+char\\b)|fprintf\\s*\\([^,\\n]+,\\s*(?!\\s*\")|snprintf\\s*\\([^,\\n]+,[^,\\n]+,\\s*(?!\\s*\")|syslog\\s*\\([^,\\n]+,\\s*(?!\\s*\"))",
+    "exclude_guard": null,
+    "capability_provides": [
+      "rce",
+      "leak_config_meta"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
+    "description": "Passing a non-literal format argument to printf-family or syslog functions allows format specifiers (%x, %s, %n) to read or write arbitrary memory.",
+    "triage_questions": [
+      "Can untrusted data influence the format argument variable?",
+      "Can the call use a constant literal format string such as \"%s\"?"
+    ],
+    "remediation_hint": "Always pass a string literal as the format argument (e.g., printf(\"%s\", msg) or snprintf(buf, cap, \"%s\", src)).",
+    "remediation": "Always pass a string literal as the format argument (e.g., printf(\"%s\", msg) or snprintf(buf, cap, \"%s\", src)).",
+    "cwe": "CWE-134",
+    "owasp": "A05:2025"
+  },
+  {
+    "id": "CFFI-CMD-001",
+    "title": "Shell command execution with non-literal argument (system/popen/_popen)",
+    "category": "command-injection",
+    "default_severity": "critical",
+    "confidence": "high",
+    "file_globs": [
+      "*.c",
+      "*.h",
+      "*.cpp",
+      "*.cc",
+      "*.hpp"
+    ],
+    "pattern": "(?<![A-Za-z0-9_.])(?:system|popen|_popen)\\s*\\(\\s*(?!\")",
+    "exclude_guard": null,
+    "capability_provides": [
+      "rce"
+    ],
+    "capability_requires": [
+      "authenticated_user"
+    ],
+    "description": "Invoking system(), popen(), or _popen() with a dynamically constructed string executes a shell and risks OS command injection.",
+    "triage_questions": [
+      "Can external or FFI-supplied input reach the command buffer?",
+      "Can this call be replaced with execve/posix_spawn/CreateProcessW using explicit argument arrays?"
+    ],
+    "remediation_hint": "Avoid system()/popen()/_popen() with dynamic strings; spawn executables directly via execve/posix_spawn/CreateProcessW without a shell.",
+    "remediation": "Avoid system()/popen()/_popen() with dynamic strings; spawn executables directly via execve/posix_spawn/CreateProcessW without a shell.",
+    "cwe": "CWE-78",
+    "owasp": "A05:2025"
+  },
+  {
+    "id": "CFFI-STACK-001",
+    "title": "Unsafe stack allocation via alloca()/_alloca()",
+    "category": "memory-safety",
+    "default_severity": "medium",
+    "confidence": "high",
+    "file_globs": [
+      "*.c",
+      "*.h",
+      "*.cpp",
+      "*.cc",
+      "*.hpp"
+    ],
+    "pattern": "(?<![A-Za-z0-9_.])_?alloca\\s*\\(",
+    "exclude_guard": null,
+    "capability_provides": [
+      "dos"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
+    "description": "alloca()/_alloca() grows the call stack without failure reporting, enabling stack overflow or stack-clash attacks when size is large or attacker-influenced.",
+    "triage_questions": [
+      "Is the allocation size strictly bounded to a small compile-time constant?",
+      "Can a fixed-size stack array or checked heap allocation (calloc/malloc) replace alloca()?"
+    ],
+    "remediation_hint": "Replace alloca()/_alloca() with a fixed-size stack buffer of verified maximum size or a checked heap allocation freed on all exit paths.",
+    "remediation": "Replace alloca()/_alloca() with a fixed-size stack buffer of verified maximum size or a checked heap allocation freed on all exit paths.",
+    "cwe": "CWE-770",
+    "owasp": "A06:2025"
+  },
+  {
+    "id": "CFFI-ALLOC-001",
+    "title": "Unchecked multiplication inside heap allocation (malloc/calloc/realloc)",
+    "category": "integer-overflow",
+    "default_severity": "high",
+    "confidence": "medium",
+    "file_globs": [
+      "*.c",
+      "*.h",
+      "*.cpp",
+      "*.cc",
+      "*.hpp"
+    ],
+    "pattern": "(?<![A-Za-z0-9_.])(?:malloc\\s*\\([^;\\n)]*[A-Za-z0-9_)]\\s*\\*\\s*[A-Za-z0-9_(][^;\\n)]*\\)|realloc\\s*\\([^,\\n]+,[^;\\n)]*[A-Za-z0-9_)]\\s*\\*\\s*[A-Za-z0-9_(][^;\\n)]*\\)|calloc\\s*\\([^;\\n)]*[A-Za-z0-9_)]\\s*\\*\\s*[A-Za-z0-9_(][^;\\n)]*\\))",
+    "exclude_guard": "(?:SIZE_MAX\\s*/|__builtin_mul_overflow|ckd_mul|safe_mul|overflow)",
+    "capability_provides": [
+      "rce"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
+    "description": "Multiplying dimensions directly inside malloc/calloc/realloc without overflow checking can wrap size_t and produce an undersized allocation leading to heap buffer overflow.",
+    "triage_questions": [
+      "Can the multiplied operands originate from untrusted input or large counts?",
+      "Is overflow checked via SIZE_MAX / b, ckd_mul, __builtin_mul_overflow, or two-argument calloc(count, elem_size)?"
+    ],
+    "remediation_hint": "Use calloc(count, elem_size) or guard multiplication with ckd_mul / __builtin_mul_overflow / count > SIZE_MAX / elem_size before allocating.",
+    "remediation": "Use calloc(count, elem_size) or guard multiplication with ckd_mul / __builtin_mul_overflow / count > SIZE_MAX / elem_size before allocating.",
+    "cwe": "CWE-190",
+    "owasp": "A06:2025"
+  },
+  {
+    "id": "CFFI-ALLOC-002",
+    "title": "realloc() assigns directly back to source pointer (leak on failure)",
+    "category": "memory-safety",
+    "default_severity": "medium",
+    "confidence": "high",
+    "file_globs": [
+      "*.c",
+      "*.h",
+      "*.cpp",
+      "*.cc",
+      "*.hpp"
+    ],
+    "pattern": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(?:\\([^)]+\\)\\s*)?realloc\\s*\\(\\s*\\1\\s*,",
+    "exclude_guard": null,
+    "capability_provides": [
+      "dos"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
+    "description": "Assigning the return value of realloc(ptr, n) directly back to ptr overwrites the original pointer with NULL on failure, leaking the existing allocation.",
+    "triage_questions": [
+      "Is the realloc result stored in a temporary pointer and checked for NULL before replacing the original pointer?"
+    ],
+    "remediation_hint": "Store realloc() in a temporary variable (void *tmp = realloc(ptr, new_size);), check tmp != NULL, and only then assign ptr = tmp.",
+    "remediation": "Store realloc() in a temporary variable (void *tmp = realloc(ptr, new_size);), check tmp != NULL, and only then assign ptr = tmp.",
+    "cwe": "CWE-401",
+    "owasp": "A06:2025"
+  },
+  {
+    "id": "CFFI-CRYPTO-001",
+    "title": "Non-constant-time comparison (memcmp/strncmp) on secret or MAC variable",
+    "category": "timing-side-channel",
+    "default_severity": "high",
+    "confidence": "medium",
+    "file_globs": [
+      "*.c",
+      "*.h",
+      "*.cpp",
+      "*.cc",
+      "*.hpp"
+    ],
+    "pattern": "(?i)(?<![A-Za-z0-9_.])(?:memcmp|strncmp)\\s*\\([^;\\n]*\\b(?:hmac|mac|sig|signature|digest|token|pin|hash|tag|secret|key)\\b",
+    "exclude_guard": "(?:CRYPTO_memcmp|timingsafe_memcmp|timingsafe_bcmp|sodium_memcmp)",
+    "capability_provides": [
+      "auth_bypass"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
+    "description": "Using memcmp() or strncmp() to compare secrets, tokens, signatures, digests, or MAC tags introduces early-exit timing leaks.",
+    "triage_questions": [
+      "Are the compared buffers security-sensitive values such as MAC tags, HMACs, signatures, tokens, or PINs?",
+      "Can this call be replaced with CRYPTO_memcmp, timingsafe_memcmp, or sodium_memcmp?"
+    ],
+    "remediation_hint": "Use a constant-time comparison function such as CRYPTO_memcmp(), timingsafe_memcmp(), or sodium_memcmp() for secrets and authenticators.",
+    "remediation": "Use a constant-time comparison function such as CRYPTO_memcmp(), timingsafe_memcmp(), or sodium_memcmp() for secrets and authenticators.",
+    "cwe": "CWE-208",
+    "owasp": "A04:2025"
+  },
+  {
+    "id": "CFFI-ZERO-001",
+    "title": "Insecure zeroization via memset(..., 0, ...) on sensitive buffer",
+    "category": "sensitive-data-exposure",
+    "default_severity": "medium",
+    "confidence": "medium",
+    "file_globs": [
+      "*.c",
+      "*.h",
+      "*.cpp",
+      "*.cc",
+      "*.hpp"
+    ],
+    "pattern": "(?i)(?<![A-Za-z0-9_.])memset\\s*\\(\\s*&?\\s*[A-Za-z0-9_]*(?:key|secret|pass|pwd|token|priv|seed)[A-Za-z0-9_]*\\s*,\\s*0\\s*,",
+    "exclude_guard": "(?:OPENSSL_cleanse|explicit_bzero|SecureZeroMemory|memset_s|sodium_memzero)",
+    "capability_provides": [
+      "leak_session_token"
+    ],
+    "capability_requires": [
+      "authenticated_user"
+    ],
+    "description": "Optimizing compilers may eliminate dead-store calls to memset() when clearing secrets before freeing or returning, leaving key material in memory.",
+    "triage_questions": [
+      "Does this buffer hold secret keys, passwords, tokens, private keys, or seeds?",
+      "Is it cleared with OPENSSL_cleanse, explicit_bzero, SecureZeroMemory, or memset_s instead?"
+    ],
+    "remediation_hint": "Replace memset(buf, 0, len) on sensitive buffers with OPENSSL_cleanse(), explicit_bzero(), SecureZeroMemory(), or C11 memset_s().",
+    "remediation": "Replace memset(buf, 0, len) on sensitive buffers with OPENSSL_cleanse(), explicit_bzero(), SecureZeroMemory(), or C11 memset_s().",
+    "cwe": "CWE-14",
+    "owasp": "A04:2025"
+  },
+  {
+    "id": "CFFI-PRNG-001",
+    "title": "Weak predictable PRNG call (rand/srand/random)",
+    "category": "weak-cryptography",
+    "default_severity": "medium",
+    "confidence": "high",
+    "file_globs": [
+      "*.c",
+      "*.h",
+      "*.cpp",
+      "*.cc",
+      "*.hpp"
+    ],
+    "pattern": "(?<![A-Za-z0-9_.])(?:rand|srand|random)\\s*\\(",
+    "exclude_guard": null,
+    "capability_provides": [
+      "auth_bypass"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
+    "description": "rand(), srand(), and random() are not cryptographically secure and produce predictable outputs unsuitable for tokens, nonces, salts, or keys.",
+    "triage_questions": [
+      "Is the random value used for security, cryptography, nonces, session IDs, or unique identifiers?",
+      "Can it be replaced with RAND_bytes(), getrandom(), arc4random_buf(), or BCryptGenRandom()?"
+    ],
+    "remediation_hint": "Use a CSPRNG (RAND_bytes, getrandom, arc4random_buf, or BCryptGenRandom) for any security-relevant randomness.",
+    "remediation": "Use a CSPRNG (RAND_bytes, getrandom, arc4random_buf, or BCryptGenRandom) for any security-relevant randomness.",
+    "cwe": "CWE-338",
+    "owasp": "A04:2025"
+  },
+  {
+    "id": "CFFI-MEM-001",
+    "title": "Unchecked memcpy/memmove length derived from strlen()",
+    "category": "buffer-overflow",
+    "default_severity": "high",
+    "confidence": "medium",
+    "file_globs": [
+      "*.c",
+      "*.h",
+      "*.cpp",
+      "*.cc",
+      "*.hpp"
+    ],
+    "pattern": "(?<![A-Za-z0-9_.])(?:memcpy|memmove)\\s*\\([^;\\n]*\\bstrlen\\s*\\(",
+    "exclude_guard": null,
+    "capability_provides": [
+      "rce"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
+    "description": "Copying bytes with memcpy/memmove using strlen(src) risks destination overflow or missing NUL termination when source length is not bounded against destination capacity.",
+    "triage_questions": [
+      "Is strlen(src) verified to be strictly less than destination capacity before calling memcpy/memmove?",
+      "Can an explicit destination length parameter be passed and checked at the FFI boundary?"
+    ],
+    "remediation_hint": "Validate length against destination capacity (if (len >= dst_cap) return ERR;) and copy explicitly bounded slices across FFI boundaries.",
+    "remediation": "Validate length against destination capacity (if (len >= dst_cap) return ERR;) and copy explicitly bounded slices across FFI boundaries.",
+    "cwe": "CWE-120",
+    "owasp": "A06:2025"
+  },
+  {
+    "id": "CFFI-MEM-002",
+    "title": "Suspicious sizeof(pointer type) passed to memory copy/set call",
+    "category": "memory-safety",
+    "default_severity": "high",
+    "confidence": "high",
+    "file_globs": [
+      "*.c",
+      "*.h",
+      "*.cpp",
+      "*.cc",
+      "*.hpp"
+    ],
+    "pattern": "(?<![A-Za-z0-9_.])(?:memcpy|memmove|strncpy|memset)\\s*\\([^;\\n]*\\bsizeof\\s*\\(\\s*(?:const\\s+|unsigned\\s+|signed\\s+|struct\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s*\\*+\\s*\\)",
+    "exclude_guard": null,
+    "capability_provides": [
+      "rce",
+      "leak_config_meta"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
+    "description": "Passing sizeof(T *) to memcpy/memmove/strncpy/memset copies or clears only the size of a pointer (4 or 8 bytes) instead of the pointed-to object or buffer capacity.",
+    "triage_questions": [
+      "Did the author intend sizeof(T) / sizeof(*ptr) or an explicit byte-length parameter rather than sizeof(T *)?"
+    ],
+    "remediation_hint": "Use sizeof(*ptr), sizeof(T), or the explicit buffer capacity in bytes instead of sizeof(T *).",
+    "remediation": "Use sizeof(*ptr), sizeof(T), or the explicit buffer capacity in bytes instead of sizeof(T *).",
+    "cwe": "CWE-467",
+    "owasp": "A06:2025"
+  },
+  {
+    "id": "CFFI-TLS-001",
+    "title": "TLS certificate verification disabled via SSL_VERIFY_NONE",
+    "category": "tls-misconfiguration",
+    "default_severity": "high",
+    "confidence": "high",
+    "file_globs": [
+      "*.c",
+      "*.h",
+      "*.cpp",
+      "*.cc",
+      "*.hpp"
+    ],
+    "pattern": "\\b(?:SSL_CTX_set_verify|SSL_set_verify)\\s*\\([^;\\n]*\\bSSL_VERIFY_NONE\\b",
+    "exclude_guard": null,
+    "capability_provides": [
+      "mitm"
+    ],
+    "capability_requires": [
+      "anonymous_access"
+    ],
+    "description": "Setting SSL_VERIFY_NONE disables peer certificate verification in OpenSSL/BoringSSL/AWS-LC, allowing man-in-the-middle interception.",
+    "triage_questions": [
+      "Is SSL_VERIFY_NONE used on a TLS client connection or an intentional server without mTLS?",
+      "If client-side, is peer identity verified via SSL_VERIFY_PEER and hostname/SAN validation?"
+    ],
+    "remediation_hint": "Use SSL_VERIFY_PEER with a populated X509_STORE trust anchor list and strict hostname/IP verification.",
+    "remediation": "Use SSL_VERIFY_PEER with a populated X509_STORE trust anchor list and strict hostname/IP verification.",
+    "cwe": "CWE-295",
+    "owasp": "A04:2025"
+  }
+]

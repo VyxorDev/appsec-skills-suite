@@ -21,6 +21,7 @@ SUITES: tuple[tuple[str, list[str]], ...] = (
     ("repro-forge", [sys.executable, "evals/repro-forge/run_evals.py"]),
     ("small-model-parity", [sys.executable, "evals/parity/run_parity_evals.py"]),
     ("rule-regression-matrix", [sys.executable, "evals/regression/run_evals.py"]),
+    ("c-ffi-memory", [sys.executable, "evals/c-ffi-memory/run_evals.py"]),
     ("baseline-and-diff", [sys.executable, "evals/baseline-diff/run_evals.py"]),
     ("mcp-server-stdio", [sys.executable, "evals/mcp/run_evals.py"]),
     ("mcp-audit-and-pins", [sys.executable, "evals/mcp-audit/run_evals.py"]),

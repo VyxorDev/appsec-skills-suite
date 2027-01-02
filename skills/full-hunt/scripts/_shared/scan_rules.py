@@ -622,7 +622,9 @@ def scan_repo(
                         "triage_questions": list(rule.get("triage_questions", [])),
                         "remediation_hint": rule.get("remediation_hint", ""),
                         "cwe": rule.get("cwe", ""),
+                        "owasp": rule.get("owasp", ""),
                         "owasp_agentic": rule.get("owasp_agentic", ""),
+                        "confidence": rule.get("confidence", "low"),
                     }
                 )
                 continue
@@ -744,7 +746,9 @@ def scan_repo(
                         "triage_questions": list(rule.get("triage_questions", [])),
                         "remediation_hint": rule.get("remediation_hint", ""),
                         "cwe": rule.get("cwe", ""),
+                        "owasp": rule.get("owasp", ""),
                         "owasp_agentic": rule.get("owasp_agentic", ""),
+                        "confidence": rule.get("confidence", "low"),
                     }
                 )
 
@@ -761,7 +765,7 @@ def _to_findings(candidates: list[dict[str, Any]], repo_name: str) -> list[dict[
             "skill_source": "scan-rules",
             "category": c["category"],
             "severity": c["severity"],
-            "confidence": "low",
+            "confidence": c.get("confidence", "low"),
             "status": "lead",
             "target": {
                 "repo": repo_name,
@@ -782,6 +786,8 @@ def _to_findings(candidates: list[dict[str, Any]], repo_name: str) -> list[dict[
         }
         if c.get("cwe"):
             rec["cwe"] = c["cwe"]
+        if c.get("owasp"):
+            rec["owasp"] = c["owasp"]
         if c.get("owasp_agentic"):
             rec["owasp_agentic"] = c["owasp_agentic"]
         if c.get("remediation_hint"):

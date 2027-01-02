@@ -56,7 +56,7 @@ def main() -> int:
         res = init["result"]
         assert res["protocolVersion"] == "2024-11-05"
         assert res["serverInfo"]["name"] == "appsec-skills-suite"
-        assert res["serverInfo"]["version"] == "2.6.0"
+        assert res["serverInfo"]["version"] == "2.7.0"
         assert "tools" in res["capabilities"]
 
         # 2. notifications/initialized (must produce NO response)
