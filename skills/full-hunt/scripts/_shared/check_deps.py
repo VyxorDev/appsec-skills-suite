@@ -452,6 +452,77 @@ def _should_fail(findings: list[dict[str, Any]], fail_on: str) -> bool:
     return any(SEVERITY_RANK.get(str(f.get("severity", "info")), 0) >= threshold for f in findings)
 
 
+# Conservative minimum safe version floors for commonly flagged legacy packages.
+SAFE_UPGRADE_FLOORS: dict[tuple[str, str], tuple[str, str]] = {
+    ("pypi", "urllib3"): ("2.2.2", "fixes decompression/proxy-auth advisories in <2.2.2"),
+    ("pypi", "requests"): ("2.32.3", "fixes verify=False session leak in <2.32.0"),
+    ("pypi", "pyyaml"): ("6.0.1", "modern safe_load default and Python 3.12+ wheel support"),
+    ("pypi", "cryptography"): ("43.0.1", "fixes OpenSSL/PKCS12 advisories in older lines"),
+    ("pypi", "jinja2"): ("3.1.4", "fixes template sandbox escapes in <3.1.4"),
+    ("pypi", "pillow"): ("10.4.0", "fixes image parser memory safety issues in <10.4.0"),
+    ("pypi", "flask"): ("3.0.3", "fixes Vary: Cookie session handling in older lines"),
+    ("pypi", "django"): ("4.2.15", "LTS security baseline"),
+    ("pypi", "pyjwt"): ("2.9.0", "strict algorithm enforcement baseline"),
+    ("npm", "lodash"): ("4.17.21", "fixes prototype pollution in <4.17.21"),
+    ("npm", "axios"): ("1.7.4", "fixes SSRF/prototype pollution advisories"),
+    ("npm", "express"): ("4.21.0", "fixes query/sendFile advisories in <4.21.0"),
+    ("npm", "jsonwebtoken"): ("9.0.2", "fixes key-type/algorithm bypass in <9.0.0"),
+    ("npm", "minimist"): ("1.2.8", "fixes prototype pollution in <1.2.6"),
+}
+
+
+def _parse_ver_tuple(spec: str) -> tuple[int, ...] | None:
+    m = re.search(r"(\d+(?:\.\d+){1,3})", spec or "")
+    if not m:
+        return None
+    try:
+        return tuple(int(p) for p in m.group(1).split("."))
+    except ValueError:
+        return None
+
+
+def suggest_upgrade_hint(
+    ecosystem: str,
+    name: str,
+    spec: str,
+    *,
+    locked_version: str | None = None,
+) -> dict[str, str] | None:
+    """Suggest the smallest safe version bump from floor table or unpinned lockfile state."""
+    eco = ecosystem.strip().lower()
+    norm = _norm_pkg(name)
+    effective_ver = (locked_version or spec or "").strip()
+    floor = SAFE_UPGRADE_FLOORS.get((eco, norm))
+    if floor is not None:
+        min_ver, reason = floor
+        cur_t = _parse_ver_tuple(effective_ver)
+        min_t = _parse_ver_tuple(min_ver)
+        if cur_t is not None and min_t is not None and cur_t < min_t:
+            op = "==" if eco == "pypi" else ""
+            return {
+                "current_spec": spec,
+                "recommended_version": f"{op}{min_ver}",
+                "action": "bump",
+                "reason": reason,
+            }
+    if _is_unpinned_spec(spec):
+        if locked_version:
+            op = "==" if eco == "pypi" else ""
+            return {
+                "current_spec": spec,
+                "recommended_version": f"{op}{locked_version}",
+                "action": "pin-from-lockfile",
+                "reason": "replace unpinned specifier with resolved lockfile version",
+            }
+        return {
+            "current_spec": spec,
+            "recommended_version": "",
+            "action": "pin",
+            "reason": "pin an explicit version or immutable commit SHA",
+        }
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):

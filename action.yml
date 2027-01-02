@@ -34,6 +34,10 @@ inputs:
     description: "Output path for the generated SARIF 2.1.0 file."
     required: false
     default: "appsec-results.sarif"
+  pr-comments-output:
+    description: "Optional output JSON path for GitHub PR inline review comments (most useful with diff-ref)."
+    required: false
+    default: ""
   category:
     description: "SARIF automationDetails.id category for multi-run Code Scanning safety."
     required: false
@@ -73,6 +77,7 @@ runs:
         INPUT_INCLUDE_TESTS: ${{ inputs.include-tests }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_SARIF_OUTPUT: ${{ inputs.sarif-output }}
+        INPUT_PR_COMMENTS_OUTPUT: ${{ inputs.pr-comments-output }}
         INPUT_CATEGORY: ${{ inputs.category }}
         ACTION_ROOT: ${{ github.action_path }}
       run: |
@@ -148,16 +153,17 @@ runs:
             finding_count = int(data.get("candidate_count", 0))
             suppressed_count = int(data.get("suppressed_count", 0))
 
-            sarif_proc = subprocess.run(
-                [
-                    sys.executable,
-                    str(action_root / "shared" / "export_sarif.py"),
-                    "--input", str(findings_path),
-                    "--output", sarif_output,
-                    "--category", category,
-                ],
-                check=False,
-            )
+            sarif_cmd = [
+                sys.executable,
+                str(action_root / "shared" / "export_sarif.py"),
+                "--input", str(findings_path),
+                "--output", sarif_output,
+                "--category", category,
+            ]
+            pr_comments_output = os.environ.get("INPUT_PR_COMMENTS_OUTPUT", "").strip()
+            if pr_comments_output:
+                sarif_cmd.extend(["--emit-pr-comments", pr_comments_output])
+            sarif_proc = subprocess.run(sarif_cmd, check=False)
             if sarif_proc.returncode != 0:
                 raise SystemExit(sarif_proc.returncode)
 

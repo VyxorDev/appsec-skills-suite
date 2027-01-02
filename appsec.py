@@ -165,6 +165,11 @@ COMMAND_REGISTRY: dict[str, CommandSpec] = {
         "Utility",
         "Line-preserving comment stripper on a target file or stdin.",
     ),
+    "benchmark": CommandSpec(
+        "benchmark.py",
+        "Validation",
+        "Rule-pack precision/recall benchmark harness against a golden TP/FP corpus.",
+    ),
 }
 
 
@@ -364,6 +369,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == "doctor":
         return _cmd_doctor(rest)
+
+    if cmd == "mcp":
+        return _dispatch_module("mcp-audit", rest)
 
     if cmd in COMMAND_REGISTRY:
         return _dispatch_module(cmd, rest)

@@ -764,7 +764,33 @@ def main(argv: list[str] | None = None) -> int:
         choices=("none", "low", "medium", "high", "critical"),
         help="Exit 2 if any finding meets or exceeds this severity (default: none).",
     )
-    args = parser.parse_args(argv)
+    parser.add_argument(
+        "--lockfile",
+        default="mcp-tools.lock.json",
+        help="Lockfile path for `lock` / `verify` sub-modes (default: mcp-tools.lock.json).",
+    )
+    parser.add_argument(
+        "--mode",
+        default="audit",
+        choices=("audit", "lock", "verify"),
+        help="Operation mode: audit (default), lock (pin tools), or verify (detect drift).",
+    )
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    # Support positional `lock` / `verify` shorthand: `appsec mcp lock --tools-json ...`
+    if raw_argv and raw_argv[0] in ("lock", "verify"):
+        mode_shorthand = raw_argv.pop(0)
+        raw_argv = ["--mode", mode_shorthand] + raw_argv
+    args = parser.parse_args(raw_argv)
+
+    if args.mode in ("lock", "verify") and not args.tools_json:
+        print(f"ERROR: --mode {args.mode} requires --tools-json.", file=sys.stderr)
+        return 1
+    if args.mode == "lock" and not args.write_pins:
+        args.write_pins = args.lockfile
+    if args.mode == "verify" and not args.verify_pins:
+        args.verify_pins = args.lockfile
+    if args.mode == "verify" and args.fail_on == "none":
+        args.fail_on = "high"
 
     if not args.config and not args.tools_json and not args.server_tools:
         print("ERROR: supply at least one of --config, --tools-json, or --server-tools.", file=sys.stderr)

@@ -47,6 +47,7 @@ SUITES: tuple[tuple[str, list[str]], ...] = (
     ("ast-taint-v2-interproc", [sys.executable, "evals/ast-taint-v2/run_evals.py"]),
     ("dep-reachability-vex", [sys.executable, "evals/dep-reachability/run_evals.py"]),
     ("framework-posture-matrix", [sys.executable, "evals/framework-posture/run_evals.py"]),
+    ("benchmark-harness", [sys.executable, "evals/benchmark/run_evals.py"]),
 )
 
 

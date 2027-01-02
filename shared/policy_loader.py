@@ -27,6 +27,7 @@ def load_policy(policy_path: Path | None) -> dict[str, Any]:
     """Load and strictly validate a .appsec.toml policy file. Returns empty defaults if missing."""
     defaults: dict[str, Any] = {
         "scan": {"exclude_paths": [], "fail_on": None},
+        "baseline": {"max_age_days": None, "require_reason": False, "require_owner": False},
         "severity_overrides": {},
         "licenses": {"deny": [], "warn_unknown": True},
         "posture": {
@@ -58,6 +59,21 @@ def load_policy(policy_path: Path | None) -> dict[str, Any]:
         if not isinstance(fail_on, str) or fail_on.lower() not in (VALID_SEVERITIES | {"none"}):
             raise ValueError(f"Policy '[scan].fail_on' has invalid severity: {fail_on!r}")
         fail_on = fail_on.lower()
+
+    # [baseline]
+    baseline_raw = raw.get("baseline", {})
+    if not isinstance(baseline_raw, dict):
+        raise ValueError("Policy '[baseline]' must be a table.")
+    max_age_days = baseline_raw.get("max_age_days")
+    if max_age_days is not None:
+        if not isinstance(max_age_days, int) or isinstance(max_age_days, bool) or max_age_days < 1:
+            raise ValueError("Policy '[baseline].max_age_days' must be a positive integer.")
+    require_reason = baseline_raw.get("require_reason", False)
+    if not isinstance(require_reason, bool):
+        raise ValueError("Policy '[baseline].require_reason' must be a boolean.")
+    require_owner = baseline_raw.get("require_owner", False)
+    if not isinstance(require_owner, bool):
+        raise ValueError("Policy '[baseline].require_owner' must be a boolean.")
 
     # [severity_overrides]
     overrides_raw = raw.get("severity_overrides", {})
@@ -160,6 +176,11 @@ def load_policy(policy_path: Path | None) -> dict[str, Any]:
 
     return {
         "scan": {"exclude_paths": [p.replace("\\", "/") for p in excl], "fail_on": fail_on},
+        "baseline": {
+            "max_age_days": max_age_days,
+            "require_reason": require_reason,
+            "require_owner": require_owner,
+        },
         "severity_overrides": overrides,
         "licenses": {"deny": [d.strip() for d in deny_list], "warn_unknown": warn_unknown},
         "posture": {"max_unmitigated_critical": max_crit, "enabled_frameworks": list(en_fw)},
@@ -186,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     out = {
         "scan": loaded["scan"],
+        "baseline": loaded["baseline"],
         "severity_overrides": loaded["severity_overrides"],
         "licenses": loaded["licenses"],
         "posture": loaded["posture"],

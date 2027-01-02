@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import fnmatch
 import hashlib
 import json
@@ -363,36 +364,109 @@ def _check_inline_suppression(raw_lines: list[str], line_no: int, rule_id: str) 
     return None
 
 
-def _load_baseline_fps(baseline_path: str | None) -> set[str]:
+def _load_baseline_entries(
+    baseline_path: str | None,
+    as_of: datetime.date | None = None,
+    policy_baseline: dict[str, Any] | None = None,
+) -> tuple[set[str], list[dict[str, Any]]]:
+    """Return (active_fps, expired_or_invalid_entries)."""
     if not baseline_path:
-        return set()
+        return set(), []
     data = json.loads(Path(baseline_path).resolve().read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
         raise ValueError("--baseline JSON must be an object with an 'entries' array.")
+    today = as_of or datetime.date.today()
+    pb = policy_baseline or {}
+    max_age_days = pb.get("max_age_days")
+    require_reason = bool(pb.get("require_reason", False))
+    require_owner = bool(pb.get("require_owner", False))
+
     fps: set[str] = set()
+    expired: list[dict[str, Any]] = []
     for entry in data["entries"]:
-        if isinstance(entry, dict) and isinstance(entry.get("fingerprint"), str):
-            fps.add(entry["fingerprint"])
+        if not isinstance(entry, dict) or not isinstance(entry.get("fingerprint"), str):
+            continue
+        fp = entry["fingerprint"]
+        reasons: list[str] = []
+
+        exp_raw = entry.get("expires_at")
+        if isinstance(exp_raw, str) and exp_raw.strip():
+            try:
+                exp_date = datetime.date.fromisoformat(exp_raw.strip()[:10])
+                if exp_date < today:
+                    reasons.append(f"expired_on:{exp_date.isoformat()}")
+            except ValueError:
+                reasons.append(f"invalid_expires_at:{exp_raw}")
+
+        added_raw = entry.get("added_at")
+        if isinstance(max_age_days, int) and isinstance(added_raw, str) and added_raw.strip():
+            try:
+                added_date = datetime.date.fromisoformat(added_raw.strip()[:10])
+                if (today - added_date).days > max_age_days:
+                    reasons.append(f"exceeded_max_age_days:{max_age_days}")
+            except ValueError:
+                pass
+
+        if require_reason and not str(entry.get("reason") or "").strip():
+            reasons.append("missing_reason")
+        if require_owner and not str(entry.get("owner") or "").strip():
+            reasons.append("missing_owner")
+
+        if reasons:
+            expired.append(
+                {
+                    "fingerprint": fp,
+                    "rule_id": entry.get("rule_id", ""),
+                    "file": entry.get("file", ""),
+                    "line": entry.get("line", 0),
+                    "owner": entry.get("owner", ""),
+                    "reason": entry.get("reason", ""),
+                    "expires_at": entry.get("expires_at", ""),
+                    "status_reasons": reasons,
+                }
+            )
+        else:
+            fps.add(fp)
+    return fps, expired
+
+
+def _load_baseline_fps(baseline_path: str | None) -> set[str]:
+    fps, _ = _load_baseline_entries(baseline_path)
     return fps
 
 
-def _write_baseline(baseline_path: str, candidates: list[dict[str, Any]]) -> None:
+def _write_baseline(
+    baseline_path: str,
+    candidates: list[dict[str, Any]],
+    *,
+    owner: str = "",
+    reason: str = "",
+    expires_at: str = "",
+) -> None:
     entries: list[dict[str, Any]] = []
     seen: set[str] = set()
+    today_iso = datetime.date.today().isoformat()
     for c in candidates:
         fp = c.get("fp_v1") or ""
         if not fp or fp in seen:
             continue
         seen.add(fp)
-        entries.append(
-            {
-                "fingerprint": fp,
-                "rule_id": c["rule_id"],
-                "file": c["file"],
-                "line": c["line_start"],
-                "snippet_hash": c.get("snippet_hash", ""),
-            }
-        )
+        item: dict[str, Any] = {
+            "fingerprint": fp,
+            "rule_id": c["rule_id"],
+            "file": c["file"],
+            "line": c["line_start"],
+            "snippet_hash": c.get("snippet_hash", ""),
+        }
+        if owner or reason or expires_at:
+            item["added_at"] = today_iso
+        if owner:
+            item["owner"] = owner
+        if reason:
+            item["reason"] = reason
+        if expires_at:
+            item["expires_at"] = expires_at
+        entries.append(item)
     entries.sort(key=lambda e: (e["file"], e["rule_id"], e["line"], e["fingerprint"]))
     payload = {"schema_version": "1.0", "entries": entries}
     out = Path(baseline_path).resolve()
@@ -807,6 +881,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--known", help="Optional known-findings.json for fingerprint suppression.")
     parser.add_argument("--baseline", help="Optional baseline JSON path (fp_v1) to suppress existing findings.")
     parser.add_argument("--write-baseline", help="Optional path to write a versioned baseline JSON from active findings.")
+    parser.add_argument("--baseline-owner", default="", help="Optional owner recorded on entries when using --write-baseline.")
+    parser.add_argument("--baseline-reason", default="", help="Optional suppression reason recorded when using --write-baseline.")
+    parser.add_argument("--baseline-expires", default="", help="Optional ISO expiry date (YYYY-MM-DD) when using --write-baseline.")
     parser.add_argument("--diff", dest="diff_ref", help="Optional git ref (e.g. origin/main, HEAD~1) to scan only changed lines.")
     parser.add_argument("--pr-guard", dest="pr_guard_ref", help="Optional git ref to check AI steering-file edits, reason-less suppressions, and test tampering.")
     parser.add_argument("--staged", action="store_true", help="Inspect staged git diff (--cached) for pre-commit scanning and PR guard.")
@@ -831,7 +908,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     suppressed_list: list[dict[str, Any]] = []
-    policy: dict[str, Any] = {"scan": {"exclude_paths": [], "fail_on": None}, "severity_overrides": {}, "custom_rules": []}
+    expired_baseline: list[dict[str, Any]] = []
+    policy: dict[str, Any] = {
+        "scan": {"exclude_paths": [], "fail_on": None},
+        "baseline": {"max_age_days": None, "require_reason": False, "require_owner": False},
+        "severity_overrides": {},
+        "custom_rules": [],
+    }
     try:
         policy_path = Path(args.policy).resolve() if args.policy else (repo / ".appsec.toml")
         policy = load_policy(policy_path)
@@ -840,7 +923,9 @@ def main(argv: list[str] | None = None) -> int:
         if exclude_globs:
             rel_files = [r for r in rel_files if not _matches_any_glob(r, exclude_globs)]
         known_fps = _load_known_fps(args.known)
-        baseline_fps = _load_baseline_fps(args.baseline)
+        baseline_fps, expired_baseline = _load_baseline_entries(
+            args.baseline, policy_baseline=policy.get("baseline")
+        )
         diff_lines = None
         if args.diff_ref is not None:
             diff_lines = _compute_diff_changed_lines(repo, args.diff_ref, staged=bool(args.staged))
@@ -868,7 +953,13 @@ def main(argv: list[str] | None = None) -> int:
             guard_diff_text = _run_git_diff(repo, args.pr_guard_ref, staged=bool(args.staged))
             candidates.extend(_evaluate_pr_guard(repo_name, guard_diff_text, len(candidates)))
         if args.write_baseline:
-            _write_baseline(args.write_baseline, candidates)
+            _write_baseline(
+                args.write_baseline,
+                candidates,
+                owner=args.baseline_owner.strip(),
+                reason=args.baseline_reason.strip(),
+                expires_at=args.baseline_expires.strip(),
+            )
     except (OSError, json.JSONDecodeError, ValueError, re.error) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -881,6 +972,8 @@ def main(argv: list[str] | None = None) -> int:
         "rules_loaded": len(rules),
         "suppressed_count": suppressed,
         "suppressed": suppressed_list,
+        "expired_baseline_count": len(expired_baseline),
+        "expired_baseline": expired_baseline,
         "candidate_count": len(candidates),
         "candidates": candidates,
     }
