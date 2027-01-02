@@ -46,9 +46,18 @@ appsec-mcp = "appsec:main_mcp"
 
 [tool.setuptools]
 py-modules = ["appsec"]
-packages = ["shared", "shared.rule_packs"]
+packages = [
+    "shared",
+    "shared.cli",
+    "shared.cli.commands",
+    "shared.rule_packs",
+    "shared.scanner",
+    "shared.taint",
+    "shared.taint.models",
+]
 include-package-data = true
 
 [tool.setuptools.package-data]
 "shared" = ["*.json"]
 "shared.rule_packs" = ["*.json"]
+"shared.taint.models" = ["*.json"]

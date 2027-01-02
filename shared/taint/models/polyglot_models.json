@@ -1,0 +1,258 @@
+{
+  "js_ts": {
+    "source_pattern": "\\b(?:req\\.(?:query|body|params|headers|cookies|vhost|url|originalUrl)|request\\.(?:json|text)|process\\.env)\\b",
+    "sanitizers": [
+      {"pattern": "\\bDOMPurify\\.sanitize\\s*\\(", "tags": ["html"]},
+      {"pattern": "\\bencodeURI(?:Component)?\\s*\\(", "tags": ["url", "html"]},
+      {"pattern": "\\bpath\\.basename\\s*\\(", "tags": ["path"]}
+    ],
+    "call_sinks": [
+      {
+        "rule_id": "TAINT-JS-CMD-001",
+        "severity": "high",
+        "cwe": "CWE-78",
+        "sink_tag": "cmd",
+        "pattern": "\\b(?:exec|execSync|spawn|spawnSync)\\s*\\(",
+        "arg_index": 0,
+        "title": "Command injection via tainted argument"
+      },
+      {
+        "rule_id": "TAINT-JS-EVAL-001",
+        "severity": "high",
+        "cwe": "CWE-94",
+        "sink_tag": "code",
+        "pattern": "\\b(?:eval|Function)\\s*\\(",
+        "arg_index": 0,
+        "title": "Code execution via tainted input"
+      },
+      {
+        "rule_id": "TAINT-JS-SQL-001",
+        "severity": "high",
+        "cwe": "CWE-89",
+        "sink_tag": "sql",
+        "pattern": "\\.query\\s*\\(",
+        "arg_index": 0,
+        "title": "Potential SQL injection via tainted query"
+      },
+      {
+        "rule_id": "TAINT-JS-REDIR-001",
+        "severity": "medium",
+        "cwe": "CWE-601",
+        "sink_tag": "url",
+        "pattern": "\\bres\\.redirect\\s*\\(",
+        "arg_index": -1,
+        "title": "Open redirect via tainted res.redirect destination"
+      },
+      {
+        "rule_id": "TAINT-JS-PATH-001",
+        "severity": "high",
+        "cwe": "CWE-22",
+        "sink_tag": "path",
+        "pattern": "\\b(?:fs\\.readFile(?:Sync)?|res\\.sendFile)\\s*\\(",
+        "arg_index": 0,
+        "title": "Path traversal via tainted file path"
+      }
+    ],
+    "cross_file_sinks": [
+      {
+        "rule_id": "TAINT-JS-CMD-001",
+        "severity": "high",
+        "cwe": "CWE-78",
+        "pattern": "\\b(?:exec|execSync|spawn|spawnSync)\\s*\\(\\s*([^,\\n)]+)",
+        "title": "Command injection via tainted argument"
+      },
+      {
+        "rule_id": "TAINT-JS-EVAL-001",
+        "severity": "high",
+        "cwe": "CWE-94",
+        "pattern": "\\b(?:eval|Function)\\s*\\(\\s*([^,\\n)]+)",
+        "title": "Code execution via tainted input"
+      },
+      {
+        "rule_id": "TAINT-JS-SQL-001",
+        "severity": "high",
+        "cwe": "CWE-89",
+        "pattern": "\\.query\\s*\\(\\s*([^,\\n)]+)",
+        "title": "Potential SQL injection via tainted query"
+      },
+      {
+        "rule_id": "TAINT-JS-XSS-001",
+        "severity": "medium",
+        "cwe": "CWE-79",
+        "pattern": "\\binnerHTML\\s*=\\s*([^;\\n]+)",
+        "title": "Potential DOM XSS via tainted innerHTML"
+      },
+      {
+        "rule_id": "TAINT-JS-REDIR-001",
+        "severity": "medium",
+        "cwe": "CWE-601",
+        "pattern": "\\bres\\.redirect\\s*\\(\\s*([^,\\n)]+)",
+        "title": "Open redirect via tainted res.redirect destination"
+      },
+      {
+        "rule_id": "TAINT-JS-PATH-001",
+        "severity": "high",
+        "cwe": "CWE-22",
+        "pattern": "\\b(?:fs\\.readFile(?:Sync)?|res\\.sendFile)\\s*\\(\\s*([^,\\n)]+)",
+        "title": "Path traversal via tainted file path"
+      }
+    ]
+  },
+  "go": {
+    "source_pattern": "\\b(?:r\\.URL\\.Query\\(\\)|r\\.FormValue\\(|r\\.Header\\.Get\\(|r\\.PathValue\\(|chi\\.URLParam\\(|r\\.URL\\.Path\\b|os\\.Args|os\\.Getenv\\(|req\\.Get[A-Z]\\w*\\()",
+    "sanitizers": [
+      {"pattern": "\\bfilepath\\.(?:Clean|Base)\\s*\\(", "tags": ["path"]},
+      {"pattern": "\\bfilepath\\.Rel\\s*\\(", "tags": ["path"]}
+    ],
+    "call_sinks": [
+      {
+        "rule_id": "TAINT-GO-CMD-001",
+        "severity": "high",
+        "cwe": "CWE-78",
+        "sink_tag": "cmd",
+        "pattern": "\\bexec\\.Command(?:Context)?\\s*\\(",
+        "arg_index": -1,
+        "title": "Command injection via tainted exec.Command"
+      },
+      {
+        "rule_id": "TAINT-GO-SQL-001",
+        "severity": "high",
+        "cwe": "CWE-89",
+        "sink_tag": "sql",
+        "pattern": "\\.(?:Query|Exec)(?:Context)?\\s*\\(",
+        "arg_index": 0,
+        "title": "Potential SQL injection via tainted query"
+      },
+      {
+        "rule_id": "TAINT-GO-REDIR-001",
+        "severity": "medium",
+        "cwe": "CWE-601",
+        "sink_tag": "url",
+        "pattern": "\\bhttp\\.Redirect\\s*\\(",
+        "arg_index": 2,
+        "title": "Open redirect via tainted http.Redirect URL"
+      },
+      {
+        "rule_id": "TAINT-GO-PATH-001",
+        "severity": "high",
+        "cwe": "CWE-22",
+        "sink_tag": "path",
+        "pattern": "\\bos\\.Open(?:File)?\\s*\\(",
+        "arg_index": 0,
+        "title": "Path traversal via tainted os.Open path"
+      }
+    ],
+    "cross_file_sinks": [
+      {
+        "rule_id": "TAINT-GO-CMD-001",
+        "severity": "high",
+        "cwe": "CWE-78",
+        "pattern": "\\bexec\\.Command(?:Context)?\\s*\\(\\s*([^)\\n]+)",
+        "title": "Command injection via tainted exec.Command"
+      },
+      {
+        "rule_id": "TAINT-GO-SQL-001",
+        "severity": "high",
+        "cwe": "CWE-89",
+        "pattern": "\\.(?:Query|Exec)(?:Context)?\\s*\\(\\s*([^)\\n]+)",
+        "title": "Potential SQL injection via tainted query"
+      },
+      {
+        "rule_id": "TAINT-GO-REDIR-001",
+        "severity": "medium",
+        "cwe": "CWE-601",
+        "pattern": "\\bhttp\\.Redirect\\s*\\([^,\\n]+,[^,\\n]+,\\s*([^,\\n)]+)",
+        "title": "Open redirect via tainted http.Redirect URL"
+      },
+      {
+        "rule_id": "TAINT-GO-PATH-001",
+        "severity": "high",
+        "cwe": "CWE-22",
+        "pattern": "\\bos\\.Open(?:File)?\\s*\\(\\s*([^,\\n)]+)",
+        "title": "Path traversal via tainted os.Open path"
+      }
+    ]
+  },
+  "rust": {
+    "source_pattern": "\\b(?:std::env::args|env::args|std::env::var|env::var|axum::extract::(?:Query|Path|Form|Json)|actix_web::web::(?:Query|Path|Form|Json)|web::(?:Query|Path|Form|Json)|\\.match_info\\(\\))",
+    "sanitizers": [
+      {"pattern": "\\.canonicalize\\s*\\(", "tags": ["path"]},
+      {"pattern": "\\.file_name\\s*\\(", "tags": ["path"]}
+    ],
+    "call_sinks": [
+      {
+        "rule_id": "TAINT-RS-CMD-001",
+        "severity": "high",
+        "cwe": "CWE-78",
+        "sink_tag": "cmd",
+        "pattern": "\\b(?:std::process::)?Command::new\\s*\\(",
+        "arg_index": 0,
+        "title": "Command injection via tainted Command::new"
+      },
+      {
+        "rule_id": "TAINT-RS-PATH-001",
+        "severity": "high",
+        "cwe": "CWE-22",
+        "sink_tag": "path",
+        "pattern": "\\b(?:std::)?fs::(?:File::open|read_to_string|read)\\s*\\(",
+        "arg_index": 0,
+        "title": "Path traversal via tainted filesystem path"
+      },
+      {
+        "rule_id": "TAINT-RS-SQL-001",
+        "severity": "high",
+        "cwe": "CWE-89",
+        "sink_tag": "sql",
+        "pattern": "\\bsqlx::query\\s*\\(",
+        "arg_index": 0,
+        "title": "Potential SQL injection via tainted sqlx query"
+      }
+    ]
+  },
+  "java": {
+    "source_pattern": "\\b(?:request|req|httpReq)\\.(?:getParameter|getHeader|getQueryString|getParameterValues|getRequestURI)\\s*\\(|@(?:RequestParam|PathVariable|RequestHeader)\\b",
+    "sanitizers": [
+      {"pattern": "\\bFilenameUtils\\.getName\\s*\\(", "tags": ["path"]},
+      {"pattern": "\\bURLEncoder\\.encode\\s*\\(", "tags": ["url", "html"]},
+      {"pattern": "\\bStringEscapeUtils\\.escapeHtml4\\s*\\(", "tags": ["html"]}
+    ],
+    "call_sinks": [
+      {
+        "rule_id": "TAINT-JAVA-CMD-001",
+        "severity": "critical",
+        "cwe": "CWE-78",
+        "sink_tag": "cmd",
+        "pattern": "\\bRuntime\\.getRuntime\\s*\\(\\s*\\)\\s*\\.exec\\s*\\(|\\bRuntime\\.exec\\s*\\(|\\bnew\\s+ProcessBuilder\\s*\\(",
+        "arg_index": -1,
+        "title": "Command injection via tainted Runtime.exec/ProcessBuilder"
+      },
+      {
+        "rule_id": "TAINT-JAVA-SQL-001",
+        "severity": "high",
+        "cwe": "CWE-89",
+        "sink_tag": "sql",
+        "pattern": "\\.(?:executeQuery|executeUpdate|execute)\\s*\\(",
+        "arg_index": 0,
+        "title": "Potential SQL injection via tainted JDBC query"
+      },
+      {
+        "rule_id": "TAINT-JAVA-PATH-001",
+        "severity": "high",
+        "cwe": "CWE-22",
+        "sink_tag": "path",
+        "pattern": "\\b(?:new\\s+File|Paths\\.get|Files\\.readAllBytes|Files\\.readString)\\s*\\(",
+        "arg_index": -1,
+        "title": "Path traversal via tainted Java file path"
+      },
+      {
+        "rule_id": "TAINT-JAVA-REDIR-001",
+        "severity": "medium",
+        "cwe": "CWE-601",
+        "sink_tag": "url",
+        "pattern": "\\.sendRedirect\\s*\\(",
+        "arg_index": 0,
+        "title": "Open redirect via tainted sendRedirect URL"
+      }
+    ]
+  }
+}

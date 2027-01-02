@@ -44,6 +44,12 @@ def _resolve_manifest() -> dict[str, list[str]]:
     if rule_packs_dir.is_dir():
         for p in sorted(rule_packs_dir.glob("*.json")):
             full_hunt_files.append(f"rule_packs/{p.name}")
+    for subpkg in ("scanner", "taint"):
+        pkg_dir = SHARED_DIR / subpkg
+        if pkg_dir.is_dir():
+            for p in sorted(pkg_dir.rglob("*")):
+                if p.is_file() and "__pycache__" not in p.parts and p.suffix in (".py", ".json"):
+                    full_hunt_files.append(p.relative_to(SHARED_DIR).as_posix())
     manifest["full-hunt"] = full_hunt_files
     return manifest
 
