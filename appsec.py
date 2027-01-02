@@ -1349,7 +1349,7 @@ def _cmd_fuzz_rules(argv: list[str]) -> int:
     brittle: list[dict[str, str]] = []
     tested = 0
     with tempfile.TemporaryDirectory(prefix="appsec-fuzz-") as tmp:
-        tmp_dir = Path(tmp)
+        tmp_dir = Path(tmp).resolve()
         for pack_dir in sorted(p for p in fix_dir.iterdir() if p.is_dir()):
             pack_name = pack_dir.name
             try:
@@ -2125,7 +2125,7 @@ def _cmd_mutate_rules(argv: list[str]) -> int:
     caught = total = 0
     weak: list[dict[str, str]] = []
     with tempfile.TemporaryDirectory(prefix="appsec-mut-") as td:
-        troot = Path(td)
+        troot = Path(td).resolve()
         for pdir in sorted(p for p in fix_dir.iterdir() if p.is_dir()):
             try:
                 rules = _load_rule_packs(pdir.name, None)

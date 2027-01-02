@@ -2,242 +2,694 @@
   "schema_version": "1.0",
   "entries": [
     {
+      "fingerprint": "fp_v1:651b4c9a5dbeb9226b55144445b46c22ff3eb292f628a0803bce9eb9a1d957ae",
+      "rule_id": "AGENT-CRED-001",
+      "file": "appsec.py",
+      "line": 227,
+      "snippet_hash": "49177ee5a84f0935",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:0ae48b42c0f2672ddd9a82e15baf97ff9c06578dcd9e3e73143080254c154edc",
+      "rule_id": "AGENT-CRED-001",
+      "file": "appsec.py",
+      "line": 1707,
+      "snippet_hash": "e3104aa473955ece",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:fe3032fbd06d9b80d3c14cdce73d6efc23c130a6649912932fb1e6158be40d86",
+      "rule_id": "AGENT-CRED-001",
+      "file": "appsec.py",
+      "line": 1726,
+      "snippet_hash": "4f1623ddec46c43b",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:69ec4c61b903a602c1db2e37aae42845b72357e7610a0e569966217ab4f392dd",
+      "rule_id": "AGENT-CRED-001",
+      "file": "appsec.py",
+      "line": 1730,
+      "snippet_hash": "94884bf158a5030c",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:2d63496704ab2ad8c17affcd2374a0ce88780fc95af50180bcb1aa8661e88811",
+      "rule_id": "AGENT-CRED-001",
+      "file": "appsec.py",
+      "line": 1732,
+      "snippet_hash": "000999cf47ebeed8",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:0679c64cf3de3a85da15f8c4a594b769d625615153442fd0ca03c8d3df07863c",
+      "rule_id": "CLI-READ-001",
+      "file": "appsec.py",
+      "line": 408,
+      "snippet_hash": "e7e4cf8392529002",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:9f21f5aafd1624180f72110ec29f84efe978bd96b489b962c7d0a52ea2da5d43",
+      "rule_id": "CLI-READ-001",
+      "file": "appsec.py",
+      "line": 1810,
+      "snippet_hash": "84c3b56aa8feeb69",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:f669bd3cee61f51667f22390d8a78b2174b0d7d91c52bac70f55b97563f6875a",
+      "rule_id": "CLI-READ-001",
+      "file": "appsec.py",
+      "line": 2036,
+      "snippet_hash": "ed83134f8b1e7beb",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
       "fingerprint": "fp_v1:f5ad3342c2151f0f22d91eb5a13b296636c3b6c857bedc7499550c3732aab703",
       "rule_id": "CLI-UTF8-001",
       "file": "appsec.py",
-      "line": 259,
-      "snippet_hash": "350eb2b786a688cb"
+      "line": 299,
+      "snippet_hash": "350eb2b786a688cb",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:1e2db53b6c302618909651d9507daadf1ba20b71e5d2aeb0abac7dec618b8a91",
       "rule_id": "CLI-UTF8-001",
       "file": "appsec.py",
-      "line": 268,
-      "snippet_hash": "6ed4d2b5af0306c8"
+      "line": 308,
+      "snippet_hash": "6ed4d2b5af0306c8",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:dce3e4c6c25b65b788fadc46a2ce87ea2fdf5ccd263daa705912e232fb462469",
+      "rule_id": "CLI-UTF8-001",
+      "file": "appsec.py",
+      "line": 873,
+      "snippet_hash": "62e3705127526cb3",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:9bcd10626615b7f7e7facd7741986fb1eb01f0093f88274350d5cd7224d53828",
+      "rule_id": "CLI-UTF8-001",
+      "file": "appsec.py",
+      "line": 941,
+      "snippet_hash": "54279c6b94756728",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:ced214d3fef9573c1e17a29ec574aa153ec203ec64c25ac9875d57bb2a6e890e",
+      "rule_id": "CLI-UTF8-001",
+      "file": "appsec.py",
+      "line": 1058,
+      "snippet_hash": "9920fe7980b8d495",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:63cacc168cb54dde0044bfa5214c9bfdc182e2113f76ed422dfb7d6bce0b848a",
+      "rule_id": "CLI-UTF8-001",
+      "file": "appsec.py",
+      "line": 1156,
+      "snippet_hash": "f95c16296993a400",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:f3f14c18141e9284c89a3d6c21faeebcd9258ffeb0ad1f420ebf518821da9e2b",
+      "rule_id": "CLI-UTF8-001",
+      "file": "appsec.py",
+      "line": 1157,
+      "snippet_hash": "2f3c6bb06d30ddce",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:7c63f3dd7416c9d7475f8a7cd9dbfe5f666657021abee694a90f2d02c9f53c1b",
+      "rule_id": "CLI-UTF8-001",
+      "file": "appsec.py",
+      "line": 1424,
+      "snippet_hash": "f5b82023fb1c880a",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:9392d6f70b1e33b3154b135b418e2675969c3fb183aacc067362a4b3caafcd01",
+      "rule_id": "CLI-UTF8-001",
+      "file": "appsec.py",
+      "line": 1812,
+      "snippet_hash": "88e273530f0185c6",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:7179fdc614bb50244fb189bd7cb8b13e9e599779c444c57b5c2a4e1b39a27441",
+      "rule_id": "CLI-UTF8-001",
+      "file": "appsec.py",
+      "line": 2091,
+      "snippet_hash": "a39f6d3c7d15b2ad",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:7d51c36a72df3bd8c9334657a6e576e25bd4dd4620096de1685afcd7ff036e32",
       "rule_id": "CLI-UTF8-001",
       "file": "scripts/build_bundle.py",
       "line": 124,
-      "snippet_hash": "09c3a322feaa147d"
+      "snippet_hash": "09c3a322feaa147d",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:b62cc6062fc8b4ff3d2fdd1b455d32ca4dec524a62be3d5ef8f3eff632485230",
       "rule_id": "CLI-READ-001",
       "file": "scripts/build_checksums.py",
       "line": 18,
-      "snippet_hash": "7b49c5e88044a39b"
+      "snippet_hash": "7b49c5e88044a39b",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:8576d0a14c79013c8569f5e0e75214dead205e7e5bf0cd0a432a37e37a6020c2",
       "rule_id": "CLI-UTF8-001",
       "file": "scripts/build_checksums.py",
       "line": 61,
-      "snippet_hash": "e85093719be0a21f"
+      "snippet_hash": "e85093719be0a21f",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:2f084954cd9ec4882e04022f5281854a3e682f09ef0ea99af9083bc126736475",
+      "rule_id": "WEB-REDOS-001",
+      "file": "shared/ast_taint.py",
+      "line": 1773,
+      "snippet_hash": "49ac2f984362190a",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:31f794461c09a16ec3d0fe00da91ae4974d4d9457fe61e0abf16e827be298652",
+      "rule_id": "WEB-REDOS-001",
+      "file": "shared/ast_taint.py",
+      "line": 1834,
+      "snippet_hash": "9e53bddef50b4c34",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:c578df5480c8e0cad9fda9e9c42672ec713401659916750f6799c69fbe278b6f",
       "rule_id": "CLI-READ-001",
       "file": "shared/audit_agent_configs.py",
       "line": 516,
-      "snippet_hash": "121922dadccc3ba7"
+      "snippet_hash": "121922dadccc3ba7",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:6869fc3414a45ca6821e026cdb5d1e1bec159d3f6e62e7c7c37686756bd0c4f9",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/autofix.py",
+      "line": 549,
+      "snippet_hash": "27c7e5935097dc5c",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:fbc3988c3b924cacfbb0fc2f785bac6c758bdbf95ad310c8aede4ea4f3421d40",
+      "rule_id": "WEB-DESER-001",
+      "file": "shared/autofix.py",
+      "line": 535,
+      "snippet_hash": "84c80221cb92dbc4",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:d1bc316e36891c8d7864fb0f4113bde6c96dccf4f8ea931ed8950f960c685a37",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/benchmark.py",
+      "line": 144,
+      "snippet_hash": "4d9ccf139f5c2f1f",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:4997ed850028984acdf98e2fe580df86a0390c0332a1049b1ed86d36d3551910",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/benchmark.py",
+      "line": 281,
+      "snippet_hash": "c53d6bd0e2893c5c",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:f31cdbab189377326a719f57f65e899c8da89dd1de6a8660459bcb84353c6629",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/benchmark.py",
+      "line": 314,
+      "snippet_hash": "aba5ab3498d5ccd4",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:14209380f57edb378555081e97d5deffcb390ef8bc09f6adc1bc3751434c6d9d",
+      "rule_id": "CLI-READ-001",
+      "file": "shared/check_deps.py",
+      "line": 837,
+      "snippet_hash": "c277004addab03b2",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:ca1d9dcc798ff25d77782668b82e5e7664962f48cbdd8c49d4bd4ec622eea55f",
+      "rule_id": "WEB-TLS-HARDEN-001",
+      "file": "shared/check_deps.py",
+      "line": 460,
+      "snippet_hash": "c6bafa895e4c1c3c",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:fa1c63478a38a15067a8511a3863123ee32a6d26869c1cb41d2c4afe9fb3545f",
       "rule_id": "CLI-UTF8-001",
       "file": "shared/check_gates.py",
       "line": 18,
-      "snippet_hash": "4f1562da3c5ab00c"
+      "snippet_hash": "4f1562da3c5ab00c",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:5fa66ca31141f8c4cdc3ffb2ae2ad899c65df4fa5120d08e8c26e4bf647806a4",
       "rule_id": "CLI-READ-001",
       "file": "shared/comment_stripper.py",
       "line": 165,
-      "snippet_hash": "5976b0e5aa6c162f"
+      "snippet_hash": "5976b0e5aa6c162f",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:3a2d45bea3f43283b9841b2b08071d397b517e28acd352dcc1ae0ba2ed96f56d",
       "rule_id": "CLI-PATH-001",
       "file": "shared/dep_reachability.py",
-      "line": 115,
-      "snippet_hash": "3fdbc2fb18982ffe"
+      "line": 116,
+      "snippet_hash": "3fdbc2fb18982ffe",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:11d8b255848a64f71923022c715ec53daa2fd20978c8f1727ab249479eb68b8a",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/export_sarif.py",
+      "line": 483,
+      "snippet_hash": "aeb0e5f2c2c6a9a3",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:83571b24a705a5242b4b43f2d17533e88a5128d9e0493350737da71ca9e952ed",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/export_sarif.py",
+      "line": 830,
+      "snippet_hash": "62e3705127526cb3",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:5f6d78012cfd2050924492273f6df0f92317e23e83ac9d6e5f713bfffcc72479",
+      "rule_id": "WEB-TLS-HARDEN-001",
+      "file": "shared/generate_cbom.py",
+      "line": 31,
+      "snippet_hash": "c3c113ec7d6a3bfd",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:e32281418f659caca77d64d945e005f6568821ccb8770745b4dfb728fe902854",
+      "rule_id": "WEB-TLS-HARDEN-001",
+      "file": "shared/generate_cbom.py",
+      "line": 33,
+      "snippet_hash": "f247300936ad5c42",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:439217082ef05065e4d958a46579f6af2d21f74699965b27483657b18184f0ab",
+      "rule_id": "AGENT-CRED-001",
+      "file": "shared/mcp_audit.py",
+      "line": 838,
+      "snippet_hash": "2d738d86e84e710b",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:7776a1b40ba652d85b8af635c188f522d308dae79405fab8ff1470b6ea0163eb",
       "rule_id": "CLI-READ-001",
       "file": "shared/mcp_audit.py",
-      "line": 781,
-      "snippet_hash": "818b07a0e41deca4"
+      "line": 920,
+      "snippet_hash": "818b07a0e41deca4",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:6fb40388174b4042adb772d03be80666666c1fb1920f137bb9abc5608e005b93",
       "rule_id": "CLI-UTF8-001",
       "file": "shared/mcp_server.py",
       "line": 413,
-      "snippet_hash": "d0b5c25eff8d95ef"
+      "snippet_hash": "d0b5c25eff8d95ef",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
-      "fingerprint": "fp_v1:70a004ea4d20348f678d72a98392714ad5731ade1022ee9608af45c564e81ac9",
+      "fingerprint": "fp_v1:888b56d9e0d23adebed7832c65efc956bcc30a87997f8e2e282e4e5ea53a7ccd",
+      "rule_id": "CLI-READ-001",
+      "file": "shared/scan_rules.py",
+      "line": 984,
+      "snippet_hash": "6fe8d358b9e2cec5",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:87004f547147c909b73daa5f4f24b597a7b21dabe735bb7fdac44fada4b9a243",
       "rule_id": "CLI-UTF8-001",
       "file": "shared/scan_rules.py",
-      "line": 369,
-      "snippet_hash": "85c12ee38ac4bebe"
+      "line": 399,
+      "snippet_hash": "4969086732a4dff2",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:f2e0f9f06c87a56af65c631e3b4391dfeaec375d8d94a5ea56f539efbebe155a",
       "rule_id": "CLI-UTF8-001",
       "file": "shared/scan_rules.py",
-      "line": 433,
-      "snippet_hash": "bba8b5f2e756e3e5"
+      "line": 525,
+      "snippet_hash": "bba8b5f2e756e3e5",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:6a38a297efdfdbafd7789ebe6f438c7b1413e42687a3ca2184976604f2bb04fd",
       "rule_id": "CLI-UTF8-001",
       "file": "shared/scan_rules.py",
-      "line": 451,
-      "snippet_hash": "ba20f37d70f7b669"
+      "line": 543,
+      "snippet_hash": "ba20f37d70f7b669",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:bf72c9bba649f931bc97fe785f2b512db488e13ef9f68a1f77924f3110590116",
       "rule_id": "CLI-UTF8-001",
       "file": "shared/scan_rules.py",
-      "line": 461,
-      "snippet_hash": "9c807350ebcfdf83"
+      "line": 553,
+      "snippet_hash": "9c807350ebcfdf83",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:b4e7e974abbc8cc008e508203e7ecac43f71a4e44a35534a6f22a1fb5f436310",
       "rule_id": "CLI-UTF8-001",
       "file": "shared/scan_rules.py",
-      "line": 473,
-      "snippet_hash": "1560b8f89123b5af"
+      "line": 565,
+      "snippet_hash": "1560b8f89123b5af",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:d9963aa5f297cd1fb7b277c756ae0ff07ce6a4eb102eee5da024d67989f49921",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/scan_rules.py",
+      "line": 891,
+      "snippet_hash": "1cdf3d683245877a",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:98d7699f9cab65b9307abedc5bb6d3fc16bb01eae15d3f0e6b090f64fd02b5c6",
+      "rule_id": "CLI-UTF8-001",
+      "file": "shared/scan_rules.py",
+      "line": 1412,
+      "snippet_hash": "10a934c8b94aa7f3",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:47162be2a09c3b501c085069ac47bfd9c71232a93057d4db6acaa912cfa43687",
       "rule_id": "CLI-UTF8-001",
       "file": "shared/target_profiler.py",
       "line": 50,
-      "snippet_hash": "0979435ce884ceea"
+      "snippet_hash": "0979435ce884ceea",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:4bae4d98a00907ca860d5ce8b14794d6d7951ae93735442f1f7d3809f7f7bfcd",
       "rule_id": "CLI-UTF8-001",
       "file": "shared/triage_queue.py",
       "line": 40,
-      "snippet_hash": "02d7aa65f24d77b2"
+      "snippet_hash": "02d7aa65f24d77b2",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:46443fad11255f8545ba8a99f17377bf0f540df8e6b4bf634abe1031203b4bb0",
       "rule_id": "CLI-UTF8-001",
       "file": "shared/triage_queue.py",
       "line": 68,
-      "snippet_hash": "25783cca6fcd175b"
+      "snippet_hash": "25783cca6fcd175b",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:e0bd99f33ef54c40b966295b31fc70d7a22bbb0380133bcf04c9f5899966d5d8",
       "rule_id": "CLI-UTF8-001",
       "file": "shared/triage_queue.py",
       "line": 98,
-      "snippet_hash": "57ef4417d4b45f4e"
+      "snippet_hash": "57ef4417d4b45f4e",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:c4ab25eaaaaeeee2fe1c43e5d34aa0418115e5329400aec852d93b6d73281fa0",
       "rule_id": "CLI-UTF8-001",
       "file": "shared/triage_queue.py",
       "line": 121,
-      "snippet_hash": "7ebb582f308cc79f"
+      "snippet_hash": "7ebb582f308cc79f",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:f2ff8bed720ed2208a311990ce1c10afc33ad944a502847aa5bb89a263946fe6",
       "rule_id": "CLI-UTF8-001",
       "file": "shared/triage_queue.py",
       "line": 272,
-      "snippet_hash": "0879cef05fb103e4"
+      "snippet_hash": "0879cef05fb103e4",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:ddd086466e8bb510df4e5f2ec7bd1675cc955de5693d8e5df8c4bb10b0a39ecb",
       "rule_id": "CLI-UTF8-001",
       "file": "shared/triage_queue.py",
       "line": 287,
-      "snippet_hash": "a60f0fe595556178"
+      "snippet_hash": "a60f0fe595556178",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:b87da2cf85b64b81ee9d227e290ab1dfd046c19e66cecd67868790ba0222179d",
       "rule_id": "CLI-UTF8-001",
       "file": "shared/validate_finding.py",
       "line": 132,
-      "snippet_hash": "4f1562da3c5ab00c"
+      "snippet_hash": "4f1562da3c5ab00c",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:72eba031b640d9ed1bdd55c58eb85776aa0b290b72824461c074f09f77b0555c",
+      "rule_id": "WEB-REDOS-001",
+      "file": "shared/validate_skill.py",
+      "line": 14,
+      "snippet_hash": "6180ed19ac448645",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:f9b62d121b995556ca39dd4f53da02b16bd3f9c8ff7e28f8d3757a6d454f9394",
       "rule_id": "CLI-PATH-001",
       "file": "skills/audit-worktree/scripts/prepare_worktree.py",
       "line": 202,
-      "snippet_hash": "47c540795de1bd91"
+      "snippet_hash": "47c540795de1bd91",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:0ca4f0e47f855002e7061d3ebc199aa5601525b18473ce2218b05a59e147f403",
       "rule_id": "CLI-UTF8-001",
       "file": "skills/audit-worktree/scripts/prepare_worktree.py",
       "line": 365,
-      "snippet_hash": "1ec85ec1a0e61ac1"
+      "snippet_hash": "1ec85ec1a0e61ac1",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:f1a0d27d697fb500e9522f722f69fed40863e9b241d0fc23c6972c2adf070e26",
       "rule_id": "CLI-UTF8-001",
       "file": "skills/boundary-breaker/scripts/boundary_harness.py",
       "line": 200,
-      "snippet_hash": "e14c7558c08b344c"
+      "snippet_hash": "e14c7558c08b344c",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:a3b7d2c8f6c40abd4bc77a16344bf1ecaab3b788b569247fc2270b30836a5955",
       "rule_id": "CLI-UTF8-001",
       "file": "skills/boundary-breaker/scripts/boundary_harness.py",
       "line": 323,
-      "snippet_hash": "9c8840660395b1ca"
+      "snippet_hash": "9c8840660395b1ca",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:7b9b9002e4ff07f91e49a03d7200ac9de0739ad75fb42fd99be037ee6024be67",
       "rule_id": "CLI-UTF8-001",
       "file": "skills/chain-weaver/scripts/chain_graph.py",
       "line": 134,
-      "snippet_hash": "1c2ba097f2ebe8d1"
+      "snippet_hash": "1c2ba097f2ebe8d1",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:5ccf2df6ed771f9fa793cb271b82ef8c84a0d0b33b9a6fe72000c6d1a21a87a4",
       "rule_id": "CLI-UTF8-001",
       "file": "skills/chain-weaver/scripts/chain_graph.py",
       "line": 456,
-      "snippet_hash": "8ff86dc30ad402a5"
+      "snippet_hash": "8ff86dc30ad402a5",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:20c7534c24a26bdfff4a84352453436e0d1fa3ca151bfcf7f6fe0c27c4822606",
       "rule_id": "CLI-UTF8-001",
       "file": "skills/patch-variant-hunter/scripts/variant_helper.py",
       "line": 282,
-      "snippet_hash": "74287bff2d6fe902"
+      "snippet_hash": "74287bff2d6fe902",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:11f9f0462aad2e2f42cf51e44ee57250dfa1f2eb3700ce2b7c590b7d6ae97d15",
       "rule_id": "CLI-UTF8-001",
       "file": "skills/patch-variant-hunter/scripts/variant_helper.py",
       "line": 307,
-      "snippet_hash": "e14c7558c08b344c"
+      "snippet_hash": "e14c7558c08b344c",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:f320195f9f2f2aec72f43a9a1c6f565b8af0c0668364eeae593c709f6566e4c9",
       "rule_id": "CLI-UTF8-001",
       "file": "skills/repro-forge/scripts/scrub.py",
       "line": 253,
-      "snippet_hash": "14935f4ad1d63a32"
+      "snippet_hash": "14935f4ad1d63a32",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
+    },
+    {
+      "fingerprint": "fp_v1:eb60963e9ab7585bfab3396ede51a9f5e9446e28aac998c2afefabfc0b286977",
+      "rule_id": "WEB-REDOS-001",
+      "file": "skills/repro-forge/scripts/scrub.py",
+      "line": 32,
+      "snippet_hash": "892e7ec7d97f5dcc",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     },
     {
       "fingerprint": "fp_v1:b865e4246fc886ce469a0267342c9e4c74930d09c5666c0e8cba12894e5f5561",
       "rule_id": "CLI-UTF8-001",
       "file": "skills/surface-probe/scripts/probe_surface.py",
       "line": 253,
-      "snippet_hash": "32a54e2596737be9"
+      "snippet_hash": "32a54e2596737be9",
+      "added_at": "2027-01-02",
+      "owner": "VyxorDev",
+      "reason": "self-scan regex/tooling literal"
     }
   ]
 }

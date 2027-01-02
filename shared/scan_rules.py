@@ -925,6 +925,7 @@ def scan_repo(
     file_timeout: float = DEFAULT_FILE_TIMEOUT_SEC,
     telemetry_out: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
+    repo = repo.resolve()
     t_start = time.monotonic()
     active_baseline = baseline_fps or set()
     rules_sig = _rules_digest(rules)
