@@ -4,10 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import html as _html
 import json
+import re
+import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -319,6 +323,212 @@ def to_schema_findings(
     return out
 
 
+def enrich_blame_owners(findings: list[dict[str, Any]], repo: Path) -> list[dict[str, Any]]:
+    """Attach git-blame last commit author to findings for PR routing (safe fallback if not a git repo)."""
+    blame_cache: dict[tuple[str, int], str] = {}
+    out: list[dict[str, Any]] = []
+    for rec in findings:
+        copy = dict(rec)
+        target = copy.get("target") if isinstance(copy.get("target"), dict) else {}
+        rel = _normalize_posix_uri(str(target.get("file") or copy.get("file") or ""), "")
+        line_raw = target.get("line_start") or copy.get("line") or 0
+        line_no = int(line_raw) if isinstance(line_raw, int) and not isinstance(line_raw, bool) and line_raw >= 1 else 0
+        if rel and line_no >= 1 and (repo / rel).is_file():
+            key = (rel, line_no)
+            if key not in blame_cache:
+                owner = ""
+                try:
+                    proc = subprocess.run(
+                        ["git", "blame", "-L", f"{line_no},{line_no}", "--porcelain", "--", rel],
+                        cwd=repo,
+                        shell=False,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        capture_output=True,
+                        timeout=5,
+                        check=False,
+                    )
+                    if proc.returncode == 0:
+                        author = ""
+                        mail = ""
+                        for ln in proc.stdout.splitlines():
+                            if ln.startswith("author "):
+                                author = ln[7:].strip()
+                            elif ln.startswith("author-mail "):
+                                mail = ln[12:].strip().strip("<>")
+                        if author and author.lower() != "not committed yet":
+                            owner = f"{author} <{mail}>" if mail else author
+                except (OSError, subprocess.SubprocessError):
+                    owner = ""
+                blame_cache[key] = owner
+            if blame_cache[key]:
+                copy["owner"] = blame_cache[key]
+        out.append(copy)
+    return out
+
+
+def build_markdown_report(findings: list[dict[str, Any]], *, title: str = "AppSec Security Summary") -> str:
+    """Render a compact GitHub-ready Markdown summary table for PR comments."""
+    counts = {k: 0 for k in ("critical", "high", "medium", "low", "info")}
+    for rec in findings:
+        sv = _normalize_severity(rec.get("severity"))
+        counts[sv] = counts.get(sv, 0) + 1
+    lines = [
+        f"## {title}",
+        "",
+        f"**Total:** {len(findings)} | Critical: {counts['critical']} | High: {counts['high']} | Medium: {counts['medium']} | Low: {counts['low']} | Info: {counts['info']}",
+        "",
+    ]
+    if not findings:
+        lines.append("No security findings detected.")
+        return "\n".join(lines) + "\n"
+    has_owner = any(rec.get("owner") for rec in findings)
+    if has_owner:
+        lines.extend(["| Severity | Location | Finding | CWE | Owner | Remediation |", "| --- | --- | --- | --- | --- | --- |"])
+    else:
+        lines.extend(["| Severity | Location | Finding | CWE | Remediation |", "| --- | --- | --- | --- | --- |"])
+    for rec in findings:
+        sev = _normalize_severity(rec.get("severity")).upper()
+        target = rec.get("target") if isinstance(rec.get("target"), dict) else {}
+        fpath = _normalize_posix_uri(str(target.get("file") or rec.get("file") or ""), "")
+        ln = target.get("line_start") or rec.get("line") or ""
+        loc = f"`{fpath}:{ln}`" if ln else f"`{fpath}`"
+        ftitle = str(rec.get("title") or rec.get("id") or "Finding").replace("|", "\\|")
+        cwe = str(rec.get("cwe") or "-").replace("|", "\\|")
+        rem = str(rec.get("remediation") or rec.get("remediation_hint") or (rec.get("evidence") or {}).get("summary") or "-").replace("|", "\\|")
+        if has_owner:
+            owner = str(rec.get("owner") or "-").replace("|", "\\|")
+            lines.append(f"| {sev} | {loc} | {ftitle} | {cwe} | {owner} | {rem} |")
+        else:
+            lines.append(f"| {sev} | {loc} | {ftitle} | {cwe} | {rem} |")
+    return "\n".join(lines) + "\n"
+
+
+def build_junit_xml(findings: list[dict[str, Any]], *, suite_name: str = "appsec-skills-suite") -> str:
+    """Render findings as valid JUnit XML for CI test-result tabs."""
+    ts = ET.Element(
+        "testsuite",
+        attrib={"name": suite_name, "tests": str(max(1, len(findings))), "failures": str(len(findings)), "errors": "0"},
+    )
+    if not findings:
+        ET.SubElement(ts, "testcase", attrib={"classname": suite_name, "name": "security-scan"})
+    else:
+        for idx, rec in enumerate(findings, start=1):
+            sev = _normalize_severity(rec.get("severity")).upper()
+            target = rec.get("target") if isinstance(rec.get("target"), dict) else {}
+            fpath = _normalize_posix_uri(str(target.get("file") or rec.get("file") or "unknown"), "")
+            ln = target.get("line_start") or rec.get("line") or ""
+            loc = f"{fpath}:{ln}" if ln else fpath
+            cname = str(rec.get("skill_source") or suite_name)
+            tname = f"{rec.get('id') or idx} [{sev}] {loc}"
+            tc = ET.SubElement(ts, "testcase", attrib={"classname": cname, "name": tname})
+            fail = ET.SubElement(tc, "failure", attrib={"type": str(rec.get("cwe") or sev), "message": str(rec.get("title") or tname)})
+            rem = str(rec.get("remediation") or (rec.get("evidence") or {}).get("summary") or "")
+            owner = f"\nOwner: {rec['owner']}" if rec.get("owner") else ""
+            fail.text = f"Location: {loc}\nSeverity: {sev}\nRemediation: {rem}{owner}"
+    return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(ts, encoding="unicode") + "\n"
+
+
+def _sarif_result_key(res: dict[str, Any]) -> str:
+    fps = res.get("partialFingerprints")
+    if isinstance(fps, dict) and fps.get("primaryLocationLineHash"):
+        return str(fps["primaryLocationLineHash"])
+    rid = str(res.get("ruleId") or "")
+    locs = res.get("locations") or []
+    uri = ""
+    line = 0
+    if locs and isinstance(locs[0], dict):
+        phys = locs[0].get("physicalLocation") or {}
+        uri = str((phys.get("artifactLocation") or {}).get("uri") or "")
+        line = int((phys.get("region") or {}).get("startLine") or 0)
+    return f"{rid}|{uri}|{line}"
+
+
+def diff_sarif_reports(
+    old_sarif: dict[str, Any],
+    new_sarif: dict[str, Any],
+    *,
+    history_path: Path | None = None,
+    now_iso: str | None = None,
+) -> dict[str, Any]:
+    """Compare two SARIF 2.1.0 reports -> new, fixed, persisting findings and MTTR stats."""
+    def _extract(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        items: dict[str, dict[str, Any]] = {}
+        for run in doc.get("runs", []) if isinstance(doc, dict) else []:
+            for r in run.get("results", []) if isinstance(run, dict) else []:
+                if isinstance(r, dict):
+                    items[_sarif_result_key(r)] = r
+        return items
+
+    old_map = _extract(old_sarif)
+    new_map = _extract(new_sarif)
+    old_keys, new_keys = set(old_map.keys()), set(new_map.keys())
+    added_keys = sorted(new_keys - old_keys)
+    fixed_keys = sorted(old_keys - new_keys)
+    persisting_keys = sorted(old_keys & new_keys)
+
+    now_dt = (
+        datetime.datetime.fromisoformat(now_iso.replace("Z", "+00:00"))
+        if now_iso
+        else datetime.datetime.now(datetime.timezone.utc)
+    )
+    now_str = now_dt.isoformat().replace("+00:00", "Z")
+    mttr_hours: float | None = None
+
+    if history_path is not None:
+        hist: dict[str, Any] = {"first_seen": {}, "resolved_hours": []}
+        if history_path.is_file():
+            try:
+                loaded = json.loads(history_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    hist["first_seen"] = dict(loaded.get("first_seen", {}))
+                    hist["resolved_hours"] = list(loaded.get("resolved_hours", []))
+            except (OSError, json.JSONDecodeError):
+                pass
+        for k in old_keys | new_keys:
+            hist["first_seen"].setdefault(k, now_str)
+        for k in fixed_keys:
+            fs = hist["first_seen"].pop(k, None)
+            if isinstance(fs, str):
+                try:
+                    dt_fs = datetime.datetime.fromisoformat(fs.replace("Z", "+00:00"))
+                    hrs = max(0.0, (now_dt - dt_fs).total_seconds() / 3600.0)
+                    hist["resolved_hours"].append(round(hrs, 2))
+                except ValueError:
+                    pass
+        if hist["resolved_hours"]:
+            mttr_hours = round(sum(hist["resolved_hours"]) / len(hist["resolved_hours"]), 2)
+        history_path.parent.mkdir(parents=True, exist_ok=True)
+        history_path.write_text(json.dumps(hist, indent=2) + "\n", encoding="utf-8")
+
+    def _brief(r: dict[str, Any]) -> dict[str, Any]:
+        locs = r.get("locations") or []
+        uri, line = "", 0
+        if locs and isinstance(locs[0], dict):
+            phys = locs[0].get("physicalLocation") or {}
+            uri = str((phys.get("artifactLocation") or {}).get("uri") or "")
+            line = int((phys.get("region") or {}).get("startLine") or 0)
+        return {
+            "ruleId": r.get("ruleId", ""),
+            "level": r.get("level", ""),
+            "file": uri,
+            "line": line,
+            "message": str((r.get("message") or {}).get("text") or ""),
+        }
+
+    return {
+        "schema_version": "1.0.0",
+        "new_count": len(added_keys),
+        "fixed_count": len(fixed_keys),
+        "persisting_count": len(persisting_keys),
+        "mttr_hours": mttr_hours,
+        "new": [_brief(new_map[k]) for k in added_keys],
+        "fixed": [_brief(old_map[k]) for k in fixed_keys],
+        "persisting": [_brief(new_map[k]) for k in persisting_keys],
+    }
+
+
 def build_sarif(
     findings: list[dict[str, Any]],
     category: str = "appsec-skills-suite",
@@ -500,13 +710,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--format",
         default="sarif",
-        choices=("sarif", "html"),
+        choices=("sarif", "html", "junit", "md"),
         help="Output report format (default: sarif).",
     )
     parser.add_argument(
         "--dedupe",
         action="store_true",
         help="Merge overlapping findings targeting the same file/line/CWE.",
+    )
+    parser.add_argument(
+        "--blame-owners",
+        default="",
+        help="Optional repository directory to enrich findings with git-blame authors.",
     )
     args = parser.parse_args(argv)
 
@@ -550,20 +765,32 @@ def main(argv: list[str] | None = None) -> int:
         ]
     if args.dedupe:
         records = dedupe_findings(records)
+    if args.blame_owners:
+        brepo = Path(args.blame_owners).resolve()
+        if brepo.is_dir():
+            records = enrich_blame_owners(records, brepo)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    if args.format == "html":
+    if args.format in ("html", "junit", "md"):
         repo_name = ""
         if records and isinstance(records[0].get("target"), dict):
             repo_name = str(records[0]["target"].get("repo") or "")
-        html_out = build_html_report(records, repo_name=repo_name, title=f"{args.category} Audit Report")
-        output_path.write_text(html_out, encoding="utf-8")
+        if args.format == "html":
+            rendered = build_html_report(records, repo_name=repo_name, title=f"{args.category} Audit Report")
+            tag = "EXPORTED_HTML"
+        elif args.format == "junit":
+            rendered = build_junit_xml(records, suite_name=args.category)
+            tag = "EXPORTED_JUNIT"
+        else:
+            rendered = build_markdown_report(records, title=f"{args.category} Summary")
+            tag = "EXPORTED_MD"
+        output_path.write_text(rendered, encoding="utf-8")
         if args.emit_pr_comments:
             comments = build_pr_review_comments(records)
             comments_path = Path(args.emit_pr_comments).resolve()
             comments_path.parent.mkdir(parents=True, exist_ok=True)
             comments_path.write_text(json.dumps(comments, indent=2) + "\n", encoding="utf-8")
-        print(f"EXPORTED_HTML: results={len(records)} out={output_path}")
+        print(f"{tag}: results={len(records)} out={output_path}")
         return 0
 
     posture_obj: dict[str, Any] | None = None

@@ -143,5 +143,37 @@
     ],
     "remediation_hint": "Validate UTF-8 explicitly with std::str::from_utf8 or utf8.Valid and return a clean error.",
     "cwe": "CWE-20"
+  },
+  {
+    "id": "SYS-GO-ORM-001",
+    "title": "Dynamic SQL string passed to GORM Raw() or Exec()",
+    "category": "sql-injection",
+    "default_severity": "high",
+    "file_globs": ["*.go"],
+    "pattern": "\\.(?:Raw|Exec)\\s*\\(\\s*(?:fmt\\.Sprintf\\s*\\(|\"[^\"]*\"\\s*\\+)",
+    "exclude_guard": null,
+    "capability_provides": ["sqli"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Are query arguments passed as positional '?' placeholders rather than formatted via fmt.Sprintf?"
+    ],
+    "remediation_hint": "Use parameterized GORM queries: db.Raw(\"SELECT * FROM users WHERE id = ?\", id).",
+    "cwe": "CWE-89"
+  },
+  {
+    "id": "SYS-GO-GOB-001",
+    "title": "Go encoding/gob decoding on potentially untrusted bytes",
+    "category": "insecure-deserialization",
+    "default_severity": "medium",
+    "file_globs": ["*.go"],
+    "pattern": "\\bgob\\.NewDecoder\\s*\\(",
+    "exclude_guard": null,
+    "capability_provides": ["dos"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is the gob stream bounded in size and strictly from a trusted internal sender?"
+    ],
+    "remediation_hint": "Prefer JSON/protobuf with explicit size limits for untrusted network or file inputs.",
+    "cwe": "CWE-502"
   }
 ]

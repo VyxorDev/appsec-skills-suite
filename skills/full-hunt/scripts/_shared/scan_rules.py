@@ -1328,6 +1328,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-file-bytes", type=int, default=DEFAULT_MAX_FILE_BYTES, help="Skip files larger than N bytes (default: 2097152).")
     parser.add_argument("--file-timeout", type=float, default=DEFAULT_FILE_TIMEOUT_SEC, help="Per-file timeout budget in seconds (default: 5.0).")
     parser.add_argument("--timings", action="store_true", help="Print slowest files, slowest rules, and cache/size telemetry.")
+    parser.add_argument("--strict", action="store_true", help="Deterministic strict mode: exit 3 if expired/invalid baseline entries exist.")
     parser.add_argument("--out", required=True, help="Output path for candidates JSON.")
     parser.add_argument("--emit-cards", help="Optional path to write triage-cards.json array.")
     parser.add_argument("--emit-findings", help="Optional path to write schema-valid findings JSON array.")
@@ -1475,6 +1476,9 @@ def main(argv: list[str] | None = None) -> int:
         threshold = SEVERITY_RANK[effective_fail_on]
         if any(SEVERITY_RANK.get(str(c.get("severity", "info")), 0) >= threshold for c in candidates):
             return 2
+    if args.strict and expired_baseline:
+        print(f"STRICT_DRIFT: expired_baseline_count={len(expired_baseline)}", file=sys.stderr)
+        return 3
     return 0
 
 

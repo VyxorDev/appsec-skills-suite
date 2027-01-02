@@ -264,6 +264,82 @@ def extract_workflow_identities(text: str, rel: str) -> list[dict[str, Any]]:
     return identities
 
 
+_REUSABLE_WF_RE = re.compile(r"^\s*(?:-\s*)?uses\s*:\s*[\"']?(\./\.github/workflows/[^\"'\s#]+\.ya?ml|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/[^\"'\s#@]+\.ya?ml@[^\"'\s#]+)[\"']?")
+
+
+def _audit_reusable_calls(
+    repo: Path,
+    text: str,
+    rel: str,
+    visited: set[str],
+    depth: int = 0,
+) -> list[dict[str, Any]]:
+    """Follow local reusable workflow calls and audit inherited permissions & secrets."""
+    if depth >= 4:
+        return []
+    findings: list[dict[str, Any]] = []
+    lines = text.splitlines()
+    for idx, line in enumerate(lines, start=1):
+        m = _REUSABLE_WF_RE.match(line)
+        if not m:
+            continue
+        target = m.group(1)
+        # Check following indented block for `secrets: inherit`
+        block_lines: list[str] = []
+        base_indent = len(line) - len(line.lstrip(" "))
+        for nxt in lines[idx:]:
+            if not nxt.strip():
+                continue
+            if nxt.lstrip().startswith("- "):
+                break
+            if (len(nxt) - len(nxt.lstrip(" "))) < base_indent:
+                break
+            block_lines.append(nxt)
+        block_text = "\n".join(block_lines)
+        inherits_secrets = bool(re.search(r"^\s*secrets\s*:\s*inherit\b", block_text, re.MULTILINE))
+        if inherits_secrets:
+            findings.append({
+                "rule_id": "GHA-REUSE-SECRETS-001",
+                "severity": "high",
+                "cwe": "CWE-250",
+                "file": rel,
+                "line": idx,
+                "title": f"Reusable workflow call uses 'secrets: inherit': {target}",
+            })
+        if target.startswith("./"):
+            local_rel = target[2:]
+            local_path = (repo / local_rel).resolve()
+            try:
+                local_path.relative_to(repo.resolve())
+            except ValueError:
+                continue
+            if not local_path.is_file():
+                findings.append({
+                    "rule_id": "GHA-REUSE-MISSING-001",
+                    "severity": "medium",
+                    "cwe": "CWE-829",
+                    "file": rel,
+                    "line": idx,
+                    "title": f"Referenced local reusable workflow not found: {local_rel}",
+                })
+                continue
+            if local_rel in visited:
+                continue
+            visited.add(local_rel)
+            callee_text = local_path.read_text(encoding="utf-8", errors="replace")
+            if re.search(r"^\s*permissions\s*:\s*write-all\b", callee_text, re.MULTILINE) or re.search(r"^\s*[A-Za-z_-]+\s*:\s*write\b", callee_text, re.MULTILINE):
+                findings.append({
+                    "rule_id": "GHA-REUSE-PERM-001",
+                    "severity": "high" if inherits_secrets else "medium",
+                    "cwe": "CWE-250",
+                    "file": rel,
+                    "line": idx,
+                    "title": f"Local reusable workflow '{local_rel}' requests write permissions (caller={rel})",
+                })
+            findings.extend(_audit_reusable_calls(repo, callee_text, local_rel, visited, depth + 1))
+    return findings
+
+
 def audit_workflows(repo: Path) -> tuple[list[dict[str, Any]], int]:
     wf_dir = repo / ".github" / "workflows"
     if not wf_dir.is_dir():
@@ -273,7 +349,9 @@ def audit_workflows(repo: Path) -> tuple[list[dict[str, Any]], int]:
     for wf in wf_files:
         if wf.is_file() and not wf.is_symlink():
             rel = wf.relative_to(repo).as_posix()
-            findings.extend(audit_workflow_text(wf.read_text(encoding="utf-8", errors="replace"), rel))
+            text = wf.read_text(encoding="utf-8", errors="replace")
+            findings.extend(audit_workflow_text(text, rel))
+            findings.extend(_audit_reusable_calls(repo, text, rel, {rel}))
     return findings, len(wf_files)
 
 

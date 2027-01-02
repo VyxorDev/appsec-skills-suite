@@ -53,6 +53,7 @@ SUITES: tuple[tuple[str, list[str]], ...] = (
     ("redos-guard", [sys.executable, "evals/redos/run_evals.py"]),
     ("v32-engineering-checks", [sys.executable, "evals/v32-engineering/run_evals.py"]),
     ("v33-features", [sys.executable, "evals/v33-features/run_evals.py"]),
+    ("v34-features", [sys.executable, "evals/v34-features/run_evals.py"]),
 )
 
 

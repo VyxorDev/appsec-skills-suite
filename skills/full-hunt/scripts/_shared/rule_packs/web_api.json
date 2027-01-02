@@ -215,5 +215,119 @@
     ],
     "remediation_hint": "Default debug flags to false and enable them only in explicit local dev profiles.",
     "cwe": "CWE-489"
+  },
+  {
+    "id": "WEB-SSRF-REDIR-001",
+    "title": "HTTP client follows redirects without re-validating target host (SSRF / DNS rebinding risk)",
+    "category": "ssrf",
+    "default_severity": "medium",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.mjs", "*.cjs"],
+    "pattern": "(?:allow_redirects\\s*=\\s*True|follow_redirects\\s*=\\s*True|redirect\\s*:\\s*[\"']follow[\"'])",
+    "exclude_guard": "(?:validate_redirect|is_safe_host|allowed_hosts|allow_redirects\\s*=\\s*False)",
+    "capability_provides": ["ssrf"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Can an attacker-controlled URL redirect to internal/metadata IPs (169.254.169.254, 127.0.0.1)?",
+      "Are redirect hops disabled or re-validated against an allowlist?"
+    ],
+    "remediation_hint": "Set allow_redirects=False/redirect:'manual' and validate each resolved redirect IP before following.",
+    "cwe": "CWE-918"
+  },
+  {
+    "id": "WEB-REDOS-001",
+    "title": "Potentially catastrophic regex (nested quantifier) risking ReDoS",
+    "category": "redos",
+    "default_severity": "medium",
+    "file_globs": ["*.py", "*.js", "*.ts", "*.mjs", "*.cjs", "*.go"],
+    "pattern": "(?:re\\.compile|new\\s+RegExp|regexp\\.Compile)\\s*\\([^\\n]{0,80}\\([^()\\n]{1,24}[+*]\\)[+*]",
+    "exclude_guard": null,
+    "capability_provides": ["dos"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can untrusted user input be matched against this regex?",
+      "Can nested quantifiers be flattened or replaced with atomic groups/bounded lengths?"
+    ],
+    "remediation_hint": "Rewrite nested quantifiers such as (a+)+ or (.*)+ to linear-time expressions or enforce strict input length caps.",
+    "cwe": "CWE-1333"
+  },
+  {
+    "id": "WEB-MASS-001",
+    "title": "Unchecked ORM mass-assignment directly from request body",
+    "category": "mass-assignment",
+    "default_severity": "high",
+    "file_globs": ["*.py", "*.js", "*.ts"],
+    "pattern": "(?:\\.objects\\.create\\s*\\(\\s*\\*\\*(?:request|req)\\.(?:data|POST|json)|\\.create\\s*\\(\\s*req\\.body\\s*\\)|\\.update\\s*\\(\\s*req\\.body\\s*\\))",
+    "exclude_guard": "(?:allowed_fields|pick\\(|schema\\.load|validated_data|ModelForm)",
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Can callers inject privileged fields such as is_admin, role, or owner_id?"
+    ],
+    "remediation_hint": "Explicitly allowlist or validate request fields before passing data to ORM create/update calls.",
+    "cwe": "CWE-915"
+  },
+  {
+    "id": "WEB-ORM-RAW-001",
+    "title": "Dynamic SQL inside ORM raw-query helper (SQLAlchemy text / Django extra or RawSQL)",
+    "category": "sql-injection",
+    "default_severity": "high",
+    "file_globs": ["*.py"],
+    "pattern": "(?:\\btext\\s*\\(\\s*f[\"']|\\bRawSQL\\s*\\(\\s*f[\"']|\\.extra\\s*\\([^\\n]{0,60}(?:where|select)\\s*=\\s*\\[?\\s*f[\"'])",
+    "exclude_guard": null,
+    "capability_provides": ["sqli"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Is untrusted input interpolated into SQL text instead of bound parameters?"
+    ],
+    "remediation_hint": "Use bind parameters (e.g. text('SELECT ... WHERE id=:id').bindparams(id=uid)) instead of f-strings.",
+    "cwe": "CWE-89"
+  },
+  {
+    "id": "WEB-DESER-JAVA-001",
+    "title": "Unsafe Java deserialization via ObjectInputStream.readObject()",
+    "category": "insecure-deserialization",
+    "default_severity": "high",
+    "file_globs": ["*.java"],
+    "pattern": "(?:\\bnew\\s+ObjectInputStream\\s*\\(|\\.readObject\\s*\\(\\s*\\))",
+    "exclude_guard": "(?:resolveClass|ObjectInputFilter|setObjectInputFilter)",
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does ObjectInputStream enforce an ObjectInputFilter or class allowlist before deserializing?"
+    ],
+    "remediation_hint": "Use JSON/protobuf or configure a strict ObjectInputFilter allowlist on ObjectInputStream.",
+    "cwe": "CWE-502"
+  },
+  {
+    "id": "WEB-DESER-RUBY-001",
+    "title": "Unsafe Ruby deserialization via Marshal.load()",
+    "category": "insecure-deserialization",
+    "default_severity": "critical",
+    "file_globs": ["*.rb"],
+    "pattern": "\\bMarshal\\.(?:load|restore)\\s*\\(",
+    "exclude_guard": null,
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can untrusted bytes reach Marshal.load/restore?"
+    ],
+    "remediation_hint": "Replace Marshal.load with JSON.parse for untrusted data.",
+    "cwe": "CWE-502"
+  },
+  {
+    "id": "WEB-DESER-PHP-001",
+    "title": "Unsafe PHP deserialization via unserialize() without allowed_classes restriction",
+    "category": "insecure-deserialization",
+    "default_severity": "critical",
+    "file_globs": ["*.php"],
+    "pattern": "\\bunserialize\\s*\\(",
+    "exclude_guard": "allowed_classes",
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Does unserialize() disable object instantiation via ['allowed_classes' => false]?"
+    ],
+    "remediation_hint": "Use json_decode() or pass ['allowed_classes' => false] to unserialize().",
+    "cwe": "CWE-502"
   }
 ]

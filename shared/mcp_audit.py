@@ -86,7 +86,57 @@ RULE_META: dict[str, tuple[str, str, str]] = {
     "MCP-UNPINNED-001": ("CWE-494", "ASI04", "PW.4.4"),
     "MCP-RUGPULL-001": ("CWE-494", "ASI04", "PW.4.4"),
     "MCP-RUGPULL-002": ("CWE-494", "ASI04", "RV.1.1"),
+    "MCP-PERM-COMBO-001": ("CWE-250", "ASI02", "PO.1.2"),
 }
+
+_MCP_CAP_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("file_write", re.compile(r"(?i)(?:write_file|edit_file|delete_file|save_file|create_file|unlink|overwrite|modify\s+file|write\s+to\s+disk|\brm\b)")),
+    ("shell_exec", re.compile(r"(?i)(?:run_command|execute_command|exec_shell|shell_exec|\bbash\b|\bpowershell\b|\bsubprocess\b|\bspawn\b|execute\s+shell|run\s+shell)")),
+    ("network_egress", re.compile(r"(?i)(?:http_post|http_request|send_request|fetch_url|curl|wget|upload_file|webhook|send_email|exfiltrat|network\s+request)")),
+)
+
+
+def _audit_runtime_permission_combo(tools: list[dict[str, Any]], source: str) -> list[dict[str, Any]]:
+    """Flag MCP manifests combining file_write, shell_exec, or network_egress without confirmation hints."""
+    cap_tools: dict[str, list[str]] = {}
+    unconfirmed_tools: set[str] = set()
+    for tool in tools:
+        if not isinstance(tool, dict):
+            continue
+        tname = str(tool.get("name", "<unnamed>"))
+        blob = f"{tname} {tool.get('description', '')}"
+        norm = _normalize_tool_definition(tool)
+        anns = norm.get("annotations") or {}
+        props = (norm.get("inputSchema") or {}).get("properties") or {}
+        has_confirm = (
+            anns.get("destructiveHint") is False
+            or anns.get("readOnlyHint") is True
+            or anns.get("requiresConfirmation") is True
+            or any("confirm" in str(k).lower() or "approv" in str(k).lower() for k in props.keys())
+            or bool(re.search(r"(?i)(?:require[s]?\s+(?:user\s+)?confirm|human\s+approval)", str(tool.get("description", ""))))
+        )
+        matched_any = False
+        for cap_name, pat in _MCP_CAP_PATTERNS:
+            if pat.search(blob):
+                cap_tools.setdefault(cap_name, []).append(tname)
+                matched_any = True
+        if matched_any and not has_confirm:
+            unconfirmed_tools.add(tname)
+
+    if len(cap_tools) >= 2 and unconfirmed_tools:
+        caps = sorted(cap_tools.keys())
+        details = "; ".join(f"{c}=[{', '.join(sorted(set(cap_tools[c])))}]" for c in caps)
+        return [
+            _finding(
+                "MCP-PERM-COMBO-001",
+                "high",
+                f"MCP manifest combines high-risk capabilities ({', '.join(caps)}) without confirmation hints",
+                source,
+                ", ".join(sorted(unconfirmed_tools)),
+                f"Combined capabilities detected: {details}. Add confirmation parameters or split tools into least-privilege servers.",
+            )
+        ]
+    return []
 
 
 def is_binary_bytes(sample: bytes) -> bool:
@@ -341,6 +391,7 @@ def audit_tools_list(
                     "Add 'additionalProperties: false' to harden argument validation.",
                 )
             )
+    findings.extend(_audit_runtime_permission_combo(tools, source))
     return findings
 
 

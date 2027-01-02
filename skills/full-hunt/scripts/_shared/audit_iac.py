@@ -354,9 +354,139 @@ def extract_iac_identities(repo: Path, include_tests: bool = False) -> list[dict
     return identities
 
 
+def _analyze_rbac_and_iam_escalation(k8s_docs: list[tuple[str, str]], tf_files: list[tuple[str, str]]) -> list[dict[str, Any]]:
+    """Build multi-hop privilege escalation paths across K8s RBAC and Terraform IAM."""
+    findings: list[dict[str, Any]] = []
+
+    # 1. K8s RBAC graph: Subject/ServiceAccount <- Binding -> Role/ClusterRole -> Dangerous Perm
+    roles: dict[tuple[str, str], dict[str, Any]] = {}
+    bindings: list[dict[str, Any]] = []
+    dangerous_k8s_res = {"pods/exec", "pods/attach", "secrets", "serviceaccounts/token", "*"}
+    dangerous_k8s_verbs = {"impersonate", "escalate", "bind", "create", "*"}
+
+    for rel, text in k8s_docs:
+        for doc in re.split(r"^---\s*$", text, flags=re.MULTILINE):
+            if "apiVersion:" not in doc or "kind:" not in doc:
+                continue
+            km = re.search(r"^\s*kind\s*:\s*([A-Za-z0-9]+)", doc, re.MULTILINE)
+            nm = re.search(r"^\s*name\s*:\s*[\"']?([A-Za-z0-9._:-]+)[\"']?", doc, re.MULTILINE)
+            if not km or not nm:
+                continue
+            kind, name = km.group(1), nm.group(1)
+            line_no = text.count("\n", 0, max(0, text.find(doc))) + 1
+            if kind in ("Role", "ClusterRole"):
+                verbs = set(re.findall(r"[\"']?(impersonate|escalate|bind|create|\*)[\"']?", "\n".join(re.findall(r"verbs\s*:\s*\[[^\]]*\]|verbs\s*:\s*\n(?:\s*-\s*[^\n]+\n?)+", doc))))
+                resources = set(re.findall(r"[\"']?(pods/exec|pods/attach|secrets|serviceaccounts/token|\*)[\"']?", "\n".join(re.findall(r"resources\s*:\s*\[[^\]]*\]|resources\s*:\s*\n(?:\s*-\s*[^\n]+\n?)+", doc))))
+                risks: list[str] = []
+                if "*" in verbs:
+                    risks.append("verbs:*")
+                if "*" in resources:
+                    risks.append("resources:*")
+                if "pods/exec" in resources and (verbs & {"create", "*"}):
+                    risks.append("pods/exec")
+                if "secrets" in resources:
+                    risks.append("secrets-access")
+                for v in ("impersonate", "escalate", "bind"):
+                    if v in verbs:
+                        risks.append(f"verb:{v}")
+                if risks:
+                    roles[(kind, name)] = {"file": rel, "line": line_no, "risks": sorted(set(risks))}
+            elif kind in ("RoleBinding", "ClusterRoleBinding"):
+                role_ref = re.search(r"roleRef\s*:[\s\S]{0,240}?kind\s*:\s*([A-Za-z0-9]+)[\s\S]{0,120}?name\s*:\s*[\"']?([A-Za-z0-9._:-]+)[\"']?", doc)
+                subjects = re.findall(r"-\s*kind\s*:\s*([A-Za-z0-9]+)[\s\S]{0,120}?name\s*:\s*[\"']?([A-Za-z0-9._:-]+)[\"']?", doc)
+                if role_ref:
+                    bindings.append({
+                        "file": rel,
+                        "line": line_no,
+                        "binding_kind": kind,
+                        "binding_name": name,
+                        "role_kind": role_ref.group(1),
+                        "role_name": role_ref.group(2),
+                        "subjects": subjects or [("ServiceAccount", "unknown")],
+                    })
+
+    for b in bindings:
+        rk = (b["role_kind"], b["role_name"])
+        if b["role_name"] == "cluster-admin":
+            risks = ["cluster-admin"]
+        elif rk in roles:
+            risks = roles[rk]["risks"]
+        else:
+            continue
+        for skind, sname in b["subjects"]:
+            path = f"{skind}/{sname} -> {b['binding_kind']}/{b['binding_name']} -> {b['role_kind']}/{b['role_name']} -> {','.join(risks)}"
+            findings.append({
+                "rule_id": "IAC-K8S-RBAC-ESC-001",
+                "severity": "critical" if ("cluster-admin" in risks or "verbs:*" in risks or "pods/exec" in risks) else "high",
+                "cwe": "CWE-269",
+                "file": b["file"],
+                "line": b["line"],
+                "title": f"K8s RBAC privilege escalation path: {path}",
+                "escalation_path": path,
+            })
+
+    # 2. Terraform IAM multi-hop escalation: iam:PassRole + compute create, or iam:CreatePolicyVersion
+    compute_actions = ("ec2:RunInstances", "lambda:CreateFunction", "ecs:RunTask", "glue:CreateDevEndpoint", "iam:CreatePolicyVersion", "iam:AttachRolePolicy", "iam:PutRolePolicy")
+    passrole_holders: list[tuple[str, int, str]] = []
+    compute_holders: list[tuple[str, int, str, list[str]]] = []
+    for rel, text in tf_files:
+        for m in re.finditer(r'resource\s+"(aws_iam_policy|aws_iam_role_policy|aws_iam_role)"\s+"([^"]+)"\s*\{', text):
+            rname = m.group(2)
+            line_no = text.count("\n", 0, m.start()) + 1
+            nxt = text.find('\nresource "', m.end())
+            block = text[m.start() : (nxt if nxt != -1 else len(text))]
+            has_passrole = "iam:PassRole" in block or ('"Action"' in block and re.search(r'"\*"', block))
+            matched_compute = [act for act in compute_actions if act in block]
+            if has_passrole:
+                passrole_holders.append((rel, line_no, rname))
+            if matched_compute:
+                compute_holders.append((rel, line_no, rname, matched_compute))
+            if has_passrole and matched_compute:
+                path = f"{rname} -> iam:PassRole + {','.join(matched_compute)}"
+                findings.append({
+                    "rule_id": "IAC-TF-IAM-ESC-001",
+                    "severity": "critical",
+                    "cwe": "CWE-269",
+                    "file": rel,
+                    "line": line_no,
+                    "title": f"Terraform IAM escalation path: {path}",
+                    "escalation_path": path,
+                })
+            elif "iam:CreatePolicyVersion" in matched_compute or "iam:AttachRolePolicy" in matched_compute:
+                path = f"{rname} -> {','.join(matched_compute)} -> admin-equivalent"
+                findings.append({
+                    "rule_id": "IAC-TF-IAM-ESC-001",
+                    "severity": "high",
+                    "cwe": "CWE-269",
+                    "file": rel,
+                    "line": line_no,
+                    "title": f"Terraform IAM self-escalation permission: {path}",
+                    "escalation_path": path,
+                })
+    # Cross-resource PassRole + compute create in same module
+    if passrole_holders and compute_holders:
+        pr_rel, pr_line, pr_name = passrole_holders[0]
+        for c_rel, _, c_name, c_acts in compute_holders:
+            if c_name != pr_name and any(a in ("ec2:RunInstances", "lambda:CreateFunction", "ecs:RunTask") for a in c_acts):
+                path = f"{pr_name} (iam:PassRole) -> {c_name} ({','.join(c_acts)})"
+                findings.append({
+                    "rule_id": "IAC-TF-IAM-ESC-001",
+                    "severity": "high",
+                    "cwe": "CWE-269",
+                    "file": pr_rel,
+                    "line": pr_line,
+                    "title": f"Cross-resource Terraform IAM escalation path: {path}",
+                    "escalation_path": path,
+                })
+                break
+    return findings
+
+
 def audit_iac_repo(repo: Path, include_tests: bool = False) -> tuple[list[dict[str, Any]], int]:
     findings: list[dict[str, Any]] = []
     files_checked = 0
+    k8s_docs: list[tuple[str, str]] = []
+    tf_files: list[tuple[str, str]] = []
     for dirpath, dirnames, filenames in os.walk(repo, followlinks=False):
         if not include_tests:
             dirnames[:] = sorted(d for d in dirnames if d.lower() not in EXCLUDED_DIRS)
@@ -375,12 +505,18 @@ def audit_iac_repo(repo: Path, include_tests: bool = False) -> tuple[list[dict[s
                 findings.extend(_audit_dockerfile(full.read_text(encoding="utf-8", errors="replace"), rel))
             elif low.endswith(".tf"):
                 files_checked += 1
-                findings.extend(_audit_terraform(full.read_text(encoding="utf-8", errors="replace"), rel))
+                text = full.read_text(encoding="utf-8", errors="replace")
+                tf_files.append((rel, text))
+                findings.extend(_audit_terraform(text, rel))
             elif low.endswith((".yml", ".yaml")):
                 text = full.read_text(encoding="utf-8", errors="replace")
                 if ("apiVersion:" in text and "kind:" in text) or re.search(r"^services\s*:", text, re.MULTILINE):
                     files_checked += 1
+                    if "apiVersion:" in text and "kind:" in text:
+                        k8s_docs.append((rel, text))
                     findings.extend(_audit_k8s_or_compose(text, rel))
+    if k8s_docs or tf_files:
+        findings.extend(_analyze_rbac_and_iam_escalation(k8s_docs, tf_files))
     return findings, files_checked
 
 

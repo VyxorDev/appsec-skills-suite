@@ -85,5 +85,59 @@
       "Can the agent execute destructive file or database operations without explicit human confirmation?"
     ],
     "remediation_hint": "Gate destructive agent tools behind explicit human-in-the-loop approval checks."
+  },
+  {
+    "id": "ASI-RAG-001",
+    "title": "Unsanitized retrieved RAG document interpolated into system prompt",
+    "category": "prompt-injection",
+    "default_severity": "high",
+    "cwe": "CWE-94",
+    "owasp_agentic": "ASI01",
+    "file_globs": ["*.py", "*.js", "*.ts"],
+    "pattern": "(?:system_prompt|role[\"']?\\s*[:=]\\s*[\"']system[\"'])[^\\n]{0,80}(?:\\{\\s*(?:docs?|retrieved|rag_context|search_results|chunks)\\b|\\+\\s*(?:docs?|retrieved|rag_context|search_results|chunks)\\b)",
+    "exclude_guard": "(?:sanitize_context|delimit_untrusted|escape_prompt)",
+    "capability_provides": ["prompt_injection"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Are retrieved documents kept in a clearly delimited user/tool message instead of the system prompt?"
+    ],
+    "remediation_hint": "Never interpolate untrusted RAG content into system prompts; pass it inside delimited data roles.",
+    "remediation": "Never interpolate untrusted RAG content into system prompts; pass it inside delimited data roles."
+  },
+  {
+    "id": "ASI-RAG-002",
+    "title": "Retrieved RAG content forwarded directly into tool-call argument",
+    "category": "prompt-injection",
+    "default_severity": "high",
+    "cwe": "CWE-94",
+    "owasp_agentic": "ASI02",
+    "file_globs": ["*.py", "*.js", "*.ts"],
+    "pattern": "\\b(?:execute_tool|tool_call|invoke_tool|function_call)\\s*\\([^\\n]{0,80}\\b(?:docs?|retrieved|rag_context|search_results|chunks)\\b",
+    "exclude_guard": "(?:validate_tool_args|require_approval|allowlist)",
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Are tool arguments schema-validated and approved before executing data derived from RAG chunks?"
+    ],
+    "remediation_hint": "Validate tool arguments against a strict schema and enforce human approval for sensitive actions.",
+    "remediation": "Validate tool arguments against a strict schema and enforce human approval for sensitive actions."
+  },
+  {
+    "id": "ASI-MODEL-001",
+    "title": "Unsafe ML weight loader missing weights_only=True (prefer safetensors)",
+    "category": "insecure-deserialization",
+    "default_severity": "high",
+    "cwe": "CWE-502",
+    "owasp_agentic": "ASI04",
+    "file_globs": ["*.py"],
+    "pattern": "(?:\\btorch\\.load\\s*\\(|\\bjoblib\\.load\\s*\\(|\\bnp\\.load\\s*\\([^\\n]{0,80}allow_pickle\\s*=\\s*True)",
+    "exclude_guard": "weights_only\\s*=\\s*True",
+    "capability_provides": ["rce"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can model weights be converted to safetensors or loaded with weights_only=True?"
+    ],
+    "remediation_hint": "Use safetensors.torch.load_file() or pass weights_only=True to torch.load().",
+    "remediation": "Use safetensors.torch.load_file() or pass weights_only=True to torch.load()."
   }
 ]

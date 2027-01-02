@@ -8,10 +8,12 @@ import json
 import os
 import re
 import sys
+import tarfile
 import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -523,6 +525,151 @@ def suggest_upgrade_hint(
     return None
 
 
+def _parse_lockfile_snapshot(path: Path) -> dict[str, dict[str, Any]]:
+    """Parse package-lock.json, uv.lock, or go.sum into {pkg: {version, registry_host, has_install_script}}."""
+    low = path.name.lower()
+    out: dict[str, dict[str, Any]] = {}
+    if low.endswith(".json"):
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        pkgs = data.get("packages") if isinstance(data, dict) else None
+        if isinstance(pkgs, dict):
+            for k, meta in pkgs.items():
+                if not k or not isinstance(meta, dict):
+                    continue
+                name = k.split("node_modules/")[-1]
+                resolved = str(meta.get("resolved") or "")
+                host = urllib.parse.urlparse(resolved).netloc.lower() if resolved.startswith(("http://", "https://")) else ""
+                has_script = bool(meta.get("hasInstallScript"))
+                out[name] = {"version": str(meta.get("version") or ""), "registry_host": host, "has_install_script": has_script}
+        elif isinstance(data.get("dependencies"), dict):
+            for name, meta in data["dependencies"].items():
+                if isinstance(meta, dict):
+                    resolved = str(meta.get("resolved") or "")
+                    host = urllib.parse.urlparse(resolved).netloc.lower() if resolved.startswith(("http://", "https://")) else ""
+                    out[str(name)] = {"version": str(meta.get("version") or ""), "registry_host": host, "has_install_script": False}
+    elif low.endswith(".lock") and "uv" in low:
+        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+        for pkg in data.get("package", []):
+            if not isinstance(pkg, dict) or not pkg.get("name"):
+                continue
+            src = pkg.get("source") if isinstance(pkg.get("source"), dict) else {}
+            reg = str(src.get("registry") or src.get("url") or "")
+            host = urllib.parse.urlparse(reg).netloc.lower() if reg.startswith(("http://", "https://")) else ""
+            out[_norm_pkg(str(pkg["name"]))] = {"version": str(pkg.get("version") or ""), "registry_host": host, "has_install_script": False}
+    elif low.endswith(".sum") or "go.sum" in low:
+        for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+            parts = line.strip().split()
+            if len(parts) < 2:
+                continue
+            mod, ver = parts[0], parts[1].split("/go.mod")[0].lstrip("v")
+            out[mod] = {"version": ver, "registry_host": "", "has_install_script": False}
+    return out
+
+
+def diff_lockfiles(old_path: Path, new_path: Path) -> list[dict[str, Any]]:
+    """Detect version downgrades, registry host swaps, and newly added lifecycle install scripts."""
+    old_map = _parse_lockfile_snapshot(old_path)
+    new_map = _parse_lockfile_snapshot(new_path)
+    findings: list[dict[str, Any]] = []
+    for pkg in sorted(new_map.keys()):
+        new_info = new_map[pkg]
+        old_info = old_map.get(pkg)
+        if old_info is not None:
+            ov, nv = _parse_ver_tuple(old_info["version"]), _parse_ver_tuple(new_info["version"])
+            if ov is not None and nv is not None and nv < ov:
+                findings.append({
+                    "rule_id": "DEP-DOWNGRADE-001",
+                    "severity": "high",
+                    "cwe": "CWE-494",
+                    "package": pkg,
+                    "file": new_path.name,
+                    "title": f"Dependency downgrade detected: {pkg} {old_info['version']} -> {new_info['version']}",
+                })
+            if old_info["registry_host"] and new_info["registry_host"] and old_info["registry_host"] != new_info["registry_host"]:
+                findings.append({
+                    "rule_id": "DEP-REGISTRY-SWAP-001",
+                    "severity": "critical",
+                    "cwe": "CWE-829",
+                    "package": pkg,
+                    "file": new_path.name,
+                    "title": f"Registry host swapped for {pkg}: {old_info['registry_host']} -> {new_info['registry_host']}",
+                })
+            if new_info["has_install_script"] and not old_info["has_install_script"]:
+                findings.append({
+                    "rule_id": "DEP-SCRIPT-ADD-001",
+                    "severity": "high",
+                    "cwe": "CWE-506",
+                    "package": pkg,
+                    "file": new_path.name,
+                    "title": f"Lifecycle install script newly added for {pkg}@{new_info['version']}",
+                })
+        elif new_info["has_install_script"]:
+            findings.append({
+                "rule_id": "DEP-SCRIPT-ADD-001",
+                "severity": "medium",
+                "cwe": "CWE-506",
+                "package": pkg,
+                "file": new_path.name,
+                "title": f"New dependency with lifecycle install script: {pkg}@{new_info['version']}",
+            })
+    return findings
+
+
+def inspect_python_archive(archive_path: Path) -> list[dict[str, Any]]:
+    """Offline static inspector for .whl / .tar.gz / .zip Python distributions (never extracts or executes)."""
+    findings: list[dict[str, Any]] = []
+    bin_exts = (".so", ".pyd", ".dll", ".exe", ".dylib", ".elf")
+
+    def _check_entry(name: str, read_sample: Any) -> None:
+        norm = name.replace("\\", "/")
+        base = norm.rsplit("/", 1)[-1].lower()
+        if base.endswith(".pth"):
+            raw = read_sample().decode("utf-8", errors="replace")
+            has_exec = bool(re.search(r"\b(?:import\s+|exec\s*\(|eval\s*\(|subprocess)", raw))
+            findings.append({
+                "rule_id": "PKG-PTH-001",
+                "severity": "critical" if has_exec else "medium",
+                "cwe": "CWE-506",
+                "file": f"{archive_path.name}:{norm}",
+                "title": f".pth startup hook file in archive{' (executes code)' if has_exec else ''}: {norm}",
+            })
+        elif base.endswith(bin_exts) or (base.startswith(".") and base not in (".gitignore", ".gitattributes")):
+            findings.append({
+                "rule_id": "PKG-BIN-001",
+                "severity": "medium",
+                "cwe": "CWE-506",
+                "file": f"{archive_path.name}:{norm}",
+                "title": f"Unexpected binary or hidden file in archive: {norm}",
+            })
+        elif base == "setup.py":
+            raw = read_sample().decode("utf-8", errors="replace")
+            if re.search(r"\b(?:cmdclass|subprocess\.|os\.system|urllib\.request|exec\s*\()", raw):
+                findings.append({
+                    "rule_id": "PKG-CMDCLASS-001",
+                    "severity": "high",
+                    "cwe": "CWE-506",
+                    "file": f"{archive_path.name}:{norm}",
+                    "title": f"Suspicious install-time hook (cmdclass/subprocess/exec) in setup.py: {norm}",
+                })
+
+    low = archive_path.name.lower()
+    if low.endswith((".whl", ".zip")):
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                _check_entry(info.filename, lambda _i=info: zf.read(_i)[:65536])
+    elif low.endswith((".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".tar")):
+        with tarfile.open(archive_path, "r:*") as tf:
+            for member in tf.getmembers():
+                if not member.isfile():
+                    continue
+                _check_entry(member.name, lambda _m=member: (tf.extractfile(_m).read(65536) if tf.extractfile(_m) else b""))
+    else:
+        raise ValueError(f"Unsupported archive format: {archive_path.name}")
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -532,9 +679,11 @@ def main(argv: list[str] | None = None) -> int:
                 pass
 
     parser = argparse.ArgumentParser(
-        description="Offline-by-default slopsquatting and typosquatting dependency checker."
+        description="Offline-by-default slopsquatting, lockfile-diff, and wheel/sdist archive checker."
     )
-    parser.add_argument("--repo", required=True, help="Target repository directory.")
+    parser.add_argument("--repo", default="", help="Target repository directory.")
+    parser.add_argument("--diff-lock", nargs=2, metavar=("OLD_LOCK", "NEW_LOCK"), help="Diff two lockfiles for downgrades, registry swaps, or new install scripts.")
+    parser.add_argument("--inspect-archive", default="", help="Offline inspect a Python wheel (.whl) or sdist (.tar.gz/.zip) archive.")
     parser.add_argument("--out", help="Optional output JSON report path.")
     parser.add_argument(
         "--verify-registries",
@@ -548,6 +697,46 @@ def main(argv: list[str] | None = None) -> int:
         help="Exit 2 if any finding meets or exceeds this severity (default: none).",
     )
     args = parser.parse_args(argv)
+
+    if args.diff_lock:
+        old_p, new_p = Path(args.diff_lock[0]).resolve(), Path(args.diff_lock[1]).resolve()
+        if not old_p.is_file() or not new_p.is_file():
+            print(f"ERROR: lockfile not found: {old_p} or {new_p}", file=sys.stderr)
+            return 1
+        try:
+            findings = diff_lockfiles(old_p, new_p)
+        except (OSError, json.JSONDecodeError, tomllib.TOMLDecodeError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        payload = {"schema_version": SCHEMA_VERSION, "mode": "diff-lock", "old": old_p.name, "new": new_p.name, "finding_count": len(findings), "findings": findings}
+        if args.out:
+            out_path = Path(args.out).resolve()
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        print(f"LOCK_DIFF: old={old_p.name} new={new_p.name} findings={len(findings)}")
+        return 2 if _should_fail(findings, args.fail_on) else 0
+
+    if args.inspect_archive:
+        arch_p = Path(args.inspect_archive).resolve()
+        if not arch_p.is_file():
+            print(f"ERROR: archive not found: {arch_p}", file=sys.stderr)
+            return 1
+        try:
+            findings = inspect_python_archive(arch_p)
+        except (OSError, zipfile.BadZipFile, tarfile.TarError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        payload = {"schema_version": SCHEMA_VERSION, "mode": "inspect-archive", "archive": arch_p.name, "finding_count": len(findings), "findings": findings}
+        if args.out:
+            out_path = Path(args.out).resolve()
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        print(f"ARCHIVE_INSPECT: archive={arch_p.name} findings={len(findings)}")
+        return 2 if _should_fail(findings, args.fail_on) else 0
+
+    if not args.repo:
+        print("ERROR: supply --repo, --diff-lock OLD NEW, or --inspect-archive PATH.", file=sys.stderr)
+        return 1
 
     repo = Path(args.repo).resolve()
     if not repo.is_dir():

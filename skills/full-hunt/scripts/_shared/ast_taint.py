@@ -1045,8 +1045,53 @@ def scan_repo_taint(
 
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                # Treat GraphQL resolver & gRPC servicer params as tainted sources when entering the handler
+                fn_init_env: dict[str, TaintState] = {}
+                is_gql_resolver = node.name.startswith("resolve_") or any(
+                    any(tok in _dotted_name(dec.func if isinstance(dec, ast.Call) else dec).lower() for tok in ("strawberry.field", "strawberry.mutation", "query.field", "mutation.field", "gql"))
+                    for dec in node.decorator_list
+                )
+                arg_names = [a.arg for a in node.args.args]
+                is_grpc_handler = (
+                    len(arg_names) >= 3
+                    and arg_names[0] == "self"
+                    and any(tok in arg_names[1].lower() for tok in ("request", "req"))
+                    and any(tok in arg_names[2].lower() for tok in ("context", "ctx"))
+                )
+                if is_gql_resolver:
+                    for a in node.args.args:
+                        if a.arg not in ("self", "cls", "info", "context", "ctx", "root", "parent"):
+                            fn_init_env[a.arg] = TaintState(node.lineno, f"graphql:{node.name}({a.arg})", frozenset(), (f"{rel}:{node.name}",))
+                    # Check missing auth guard inside GraphQL resolver
+                    fn_src = ast.unparse(node) if hasattr(ast, "unparse") else ""
+                    dec_names = " ".join(_dotted_name(d.func if isinstance(d, ast.Call) else d).lower() for d in node.decorator_list)
+                    has_auth = bool(
+                        re.search(r"\b(?:user|auth|permission|role|is_authenticated|require_auth|login_required|token)\b", fn_src, re.IGNORECASE)
+                        or re.search(r"(?:auth|login|permission|role)", dec_names)
+                    )
+                    if not has_auth and not _parse_inline_ignore(raw_lines, node.lineno, "GQL-AUTH-001"):
+                        findings.append(
+                            {
+                                "rule_id": "GQL-AUTH-001",
+                                "severity": "medium",
+                                "cwe": "CWE-862",
+                                "title": f"GraphQL resolver '{node.name}' lacks explicit authorization check",
+                                "file": rel,
+                                "scope": node.name,
+                                "source_line": node.lineno,
+                                "source": f"graphql:{node.name}",
+                                "sink_line": node.lineno,
+                                "sink": node.name,
+                                "interprocedural": False,
+                                "call_chain": [f"{rel}:{node.name}"],
+                            }
+                        )
+                elif is_grpc_handler:
+                    fn_init_env[arg_names[1]] = TaintState(node.lineno, f"grpc:{node.name}({arg_names[1]})", frozenset(), (f"{rel}:{node.name}",))
+
                 ff, sf = _analyze_scope(
                     node.body, rel, raw_lines, node.name, imports,
+                    init_env=fn_init_env or None,
                     summaries=summaries, resolve_callee=_resolve_mod, max_depth=max_depth,
                 )
                 findings.extend(ff)
@@ -1299,7 +1344,7 @@ _JS_SINK_RES: tuple[tuple[str, str, str, re.Pattern[str], str], ...] = (
 )
 
 _GO_FN_DEF_RE = re.compile(r"^func\s+(?:\([^)]+\)\s+)?([A-Za-z_]\w*)\s*\(([^)]*)\)", re.MULTILINE)
-_GO_SOURCE_RE = re.compile(r"\b(?:r\.URL\.Query\(\)|r\.FormValue\(|r\.Header\.Get\(|r\.PathValue\(|chi\.URLParam\(|r\.URL\.Path\b|os\.Args|os\.Getenv\()")
+_GO_SOURCE_RE = re.compile(r"\b(?:r\.URL\.Query\(\)|r\.FormValue\(|r\.Header\.Get\(|r\.PathValue\(|chi\.URLParam\(|r\.URL\.Path\b|os\.Args|os\.Getenv\(|req\.Get[A-Z]\w*\()")
 _GO_SANITIZER_PATTERNS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
     (re.compile(r"\bfilepath\.(?:Clean|Base)\s*\("), frozenset({"path"})),
     (re.compile(r"\bfilepath\.Rel\s*\("), frozenset({"path"})),

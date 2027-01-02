@@ -64,10 +64,10 @@ def main() -> int:
     doc = json.loads(pd.stdout)
     assert doc["status"] == "ok", doc
     assert doc["rule_packs_count"] == 8, doc
-    assert doc["rules_count"] == 51, doc
+    assert doc["rules_count"] == 65, doc
     assert doc["finding_schema_readable"] is True, doc
     assert doc["missing_modules"] == [], doc
-    print("PASS: appsec.py doctor confirms 8 rule packs, 51 rules, readable schema, 29/29 modules")
+    print("PASS: appsec.py doctor confirms 8 rule packs, 65 rules, readable schema, 29/29 modules")
 
     # 4. --help pass-through on multiple subcommands
     for subcmd in ("scan", "taint", "mcp-audit", "aibom", "policy-check", "strip-comments"):

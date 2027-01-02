@@ -132,5 +132,37 @@
     ],
     "remediation_hint": "Remove rejectUnauthorized: false and trust only explicit CA certificates.",
     "cwe": "CWE-295"
+  },
+  {
+    "id": "JS-PROTO-001",
+    "title": "Potential prototype pollution via unsafe Object.assign or deep merge",
+    "category": "prototype-pollution",
+    "default_severity": "high",
+    "file_globs": ["*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs", "*.cjs"],
+    "pattern": "(?:\\b(?:_|lodash)\\.merge\\s*\\(|\\bdeepMerge\\s*\\(|\\bObject\\.assign\\s*\\([^,\\n]{1,40},\\s*(?:req\\.body|req\\.query|userInput)\\b)",
+    "exclude_guard": "(?:__proto__|Object\\.create\\(null\\)|safeMerge|sanitizeKeys)",
+    "capability_provides": ["privilege_escalation"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Are __proto__, constructor, and prototype keys stripped before merging untrusted objects?"
+    ],
+    "remediation_hint": "Strip __proto__/constructor/prototype keys or use Object.create(null) / schema-validated copies.",
+    "cwe": "CWE-1321"
+  },
+  {
+    "id": "JS-ORM-RAW-001",
+    "title": "Unsafe Prisma raw SQL call ($queryRawUnsafe / $executeRawUnsafe)",
+    "category": "sql-injection",
+    "default_severity": "high",
+    "file_globs": ["*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs", "*.cjs"],
+    "pattern": "\\$(?:queryRawUnsafe|executeRawUnsafe)\\s*\\(",
+    "exclude_guard": null,
+    "capability_provides": ["sqli"],
+    "capability_requires": ["anonymous_access"],
+    "triage_questions": [
+      "Can user input reach the SQL string passed to $queryRawUnsafe/$executeRawUnsafe?"
+    ],
+    "remediation_hint": "Use tagged-template $queryRaw`...` / $executeRaw`...` with parameterized placeholders.",
+    "cwe": "CWE-89"
   }
 ]

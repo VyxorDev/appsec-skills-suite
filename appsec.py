@@ -13,8 +13,11 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import runpy
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -211,6 +214,11 @@ def _print_help() -> None:
         "  audit [options]     Run scan + taint + secrets + workflows, dedupe, emit SARIF/HTML/JSON + attestation",
         "  baseline audit      Inspect baseline entries for expiry warnings, owners, and reasons",
         "  attest verify       Verify a SHA-256/HMAC audit attestation manifest and locked hashes",
+        "  sarif-diff          Diff two SARIF 2.1.0 files (new/fixed/persisting + MTTR stats)",
+        "  watch               Lightweight mtime watcher re-scanning modified files as you code",
+        "  validate-rules      Validate built-in packs and custom .appsec.toml rules (+ ReDoS check)",
+        "  fuzz-rules          Mutate rule fixtures (case/ws/comments/quotes/CRLF) to detect brittle regexes",
+        "  exit-codes [--json] Print standardized deterministic exit-code matrix (0/1/2/3)",
         "",
         "Engine subcommands (pass --help after any subcommand for native flags):",
     ]
@@ -632,8 +640,8 @@ def _cmd_audit(argv: list[str]) -> int:
         description="Run scan + taint + secrets + workflows in one pass, dedupe overlapping hits, and emit SARIF/HTML/JSON.",
     )
     parser.add_argument("--repo", required=True, help="Target repository directory.")
-    parser.add_argument("--out", required=True, help="Output report path (.sarif, .html, or .json).")
-    parser.add_argument("--format", default="sarif", choices=("sarif", "html", "json"), help="Output format (default: sarif).")
+    parser.add_argument("--out", required=True, help="Output report path (.sarif, .html, .xml, .md, or .json).")
+    parser.add_argument("--format", default="sarif", choices=("sarif", "html", "junit", "md", "json"), help="Output format (default: sarif).")
     parser.add_argument("--packs", default="auto", help="Comma-separated rule packs or 'auto'.")
     parser.add_argument("--baseline", default="", help="Optional baseline JSON path (fp_v1).")
     parser.add_argument("--policy", default="", help="Optional .appsec.toml policy file.")
@@ -642,6 +650,8 @@ def _cmd_audit(argv: list[str]) -> int:
     parser.add_argument("--cache", action="store_true", help="Enable incremental hash cache under <repo>/.appsec-cache/.")
     parser.add_argument("--no-cache", action="store_true", help="Disable incremental cache.")
     parser.add_argument("--timings", action="store_true", help="Print scan timing telemetry.")
+    parser.add_argument("--blame-owners", action="store_true", help="Enrich findings with git-blame last commit authors.")
+    parser.add_argument("--strict", action="store_true", help="Exit 3 if expired/invalid baseline entries exist.")
     parser.add_argument("--attest", default="", help="Optional path to emit a signed SHA-256 audit attestation manifest.")
     parser.add_argument("--hmac-key-env", default="", help="Optional env var name containing HMAC-SHA256 signing key for --attest.")
     parser.add_argument(
@@ -663,8 +673,11 @@ def _cmd_audit(argv: list[str]) -> int:
     from export_sarif import (  # noqa: E402
         SEVERITY_RANK,
         build_html_report,
+        build_junit_xml,
+        build_markdown_report,
         build_sarif,
         dedupe_findings,
+        enrich_blame_owners,
         to_schema_findings,
     )
     from policy_loader import load_policy  # noqa: E402
@@ -682,7 +695,7 @@ def _cmd_audit(argv: list[str]) -> int:
         policy_path = Path(args.policy).resolve() if args.policy else (repo / ".appsec.toml")
         policy = load_policy(policy_path)
         baseline_path = Path(args.baseline).resolve() if args.baseline else None
-        baseline_fps, _ = _load_baseline_entries(str(baseline_path) if baseline_path else None, policy_baseline=policy.get("baseline"))
+        baseline_fps, expired_baseline = _load_baseline_entries(str(baseline_path) if baseline_path else None, policy_baseline=policy.get("baseline"))
 
         rel_files = _collect_files(repo, None)
         excl = policy["scan"]["exclude_paths"]
@@ -730,6 +743,8 @@ def _cmd_audit(argv: list[str]) -> int:
 
         raw_total = len(scan_recs) + len(taint_recs) + len(sec_recs) + len(wf_recs)
         merged = dedupe_findings(scan_recs + taint_recs + sec_recs + wf_recs)
+        if args.blame_owners:
+            merged = enrich_blame_owners(merged, repo)
         deduped_count = raw_total - len(merged)
 
         by_sev: dict[str, int] = {}
@@ -756,6 +771,10 @@ def _cmd_audit(argv: list[str]) -> int:
                 metadata={"raw_hits": raw_total, "deduped": deduped_count, "suppressed": suppressed},
             )
             out_path.write_text(html_text, encoding="utf-8")
+        elif args.format == "junit":
+            out_path.write_text(build_junit_xml(merged, suite_name=f"{APP_NAME}-audit"), encoding="utf-8")
+        elif args.format == "md":
+            out_path.write_text(build_markdown_report(merged, title=f"AppSec Audit — {repo.name}"), encoding="utf-8")
         else:
             json_obj = {
                 "schema_version": "1.0.0",
@@ -763,6 +782,7 @@ def _cmd_audit(argv: list[str]) -> int:
                 "checks_run": ["scan", "taint", "secrets", "workflows"],
                 "raw_count": raw_total,
                 "deduped_count": deduped_count,
+                "expired_baseline_count": len(expired_baseline),
                 "finding_count": len(merged),
                 "by_severity": by_sev,
                 "by_source": by_src,
@@ -803,6 +823,9 @@ def _cmd_audit(argv: list[str]) -> int:
         threshold = SEVERITY_RANK[effective_fail]
         if any(SEVERITY_RANK.get(str(r.get("severity", "info")).lower(), 0) >= threshold for r in merged):
             return 2
+    if args.strict and expired_baseline:
+        print(f"STRICT_DRIFT: expired_baseline_count={len(expired_baseline)}", file=sys.stderr)
+        return 3
     return 0
 
 
@@ -998,6 +1021,282 @@ def _cmd_attest(argv: list[str]) -> int:
     return 0
 
 
+EXIT_CODE_MATRIX: dict[str, str] = {
+    "0": "clean / pass (no threshold violations or drift)",
+    "1": "runtime, I/O, schema, or invalid CLI argument error",
+    "2": "policy or security threshold fail (--fail-on, --check, --fail-on-cve, --fail-on-new)",
+    "3": "drift, expired baseline (--strict), or integrity/tamper mismatch",
+}
+
+
+def _cmd_exit_codes(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec exit-codes", description="Print standardized exit-code matrix.")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output.")
+    args = parser.parse_args(argv)
+    if args.json:
+        print(json.dumps({"schema_version": "1.0.0", "exit_codes": EXIT_CODE_MATRIX}, indent=2))
+        return 0
+    for code, desc in EXIT_CODE_MATRIX.items():
+        print(f"  {code}: {desc}")
+    return 0
+
+
+def _cmd_sarif_diff(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec sarif-diff", description="Compare two SARIF 2.1.0 reports for new, fixed, and persisting findings.")
+    parser.add_argument("--old", required=True, help="Baseline SARIF 2.1.0 file.")
+    parser.add_argument("--new", required=True, help="Current SARIF 2.1.0 file.")
+    parser.add_argument("--history", default="", help="Optional trend history JSON file for MTTR tracking.")
+    parser.add_argument("--now", default="", help="Optional ISO timestamp for deterministic MTTR calculation.")
+    parser.add_argument("--json", action="store_true", help="Emit JSON report.")
+    parser.add_argument("--fail-on-new", action="store_true", help="Exit 2 if any newly introduced finding exists.")
+    args = parser.parse_args(argv)
+
+    old_p, new_p = Path(args.old).resolve(), Path(args.new).resolve()
+    if not old_p.is_file() or not new_p.is_file():
+        print(f"ERROR: SARIF file not found: {old_p} or {new_p}", file=sys.stderr)
+        return 1
+    _ensure_shared_on_path()
+    from export_sarif import diff_sarif_reports  # noqa: E402
+
+    try:
+        old_data = json.loads(old_p.read_text(encoding="utf-8"))
+        new_data = json.loads(new_p.read_text(encoding="utf-8"))
+        hist_p = Path(args.history).resolve() if args.history else None
+        diff = diff_sarif_reports(old_data, new_data, history_path=hist_p, now_iso=args.now.strip() or None)
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(diff, indent=2))
+    else:
+        mttr_s = f"{diff['mttr_hours']:.2f}h" if diff["mttr_hours"] is not None else "n/a"
+        print(f"SARIF_DIFF: new={diff['new_count']} fixed={diff['fixed_count']} persisting={diff['persisting_count']} mttr={mttr_s}")
+        for item in diff["new"][:10]:
+            print(f"  [NEW] {item['ruleId']} {item['file']}:{item['line']}")
+        for item in diff["fixed"][:10]:
+            print(f"  [FIXED] {item['ruleId']} {item['file']}:{item['line']}")
+    return 2 if (args.fail_on_new and diff["new_count"] > 0) else 0
+
+
+def _cmd_watch(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec watch", description="Lightweight mtime watcher re-scanning modified files.")
+    parser.add_argument("--repo", default=".", help="Target repository directory (default: .).")
+    parser.add_argument("--packs", default="auto", help="Comma-separated rule packs or 'auto'.")
+    parser.add_argument("--interval", type=float, default=1.0, help="Poll interval in seconds (default: 1.0).")
+    parser.add_argument("--once", action="store_true", help="Run a single baseline scan cycle and exit.")
+    parser.add_argument("--max-cycles", type=int, default=0, help="Stop after N poll cycles (0 = run until Ctrl+C).")
+    args = parser.parse_args(argv)
+
+    repo = Path(args.repo).resolve()
+    if not repo.is_dir():
+        print(f"ERROR: repo directory not found: {repo}", file=sys.stderr)
+        return 1
+    _ensure_shared_on_path()
+    from scan_rules import _collect_files, _load_rule_packs, scan_repo  # noqa: E402
+
+    rules = _load_rule_packs(args.packs, None)
+
+    def _snapshot() -> dict[str, int]:
+        snap: dict[str, int] = {}
+        for rel in _collect_files(repo, None):
+            full = repo / rel
+            try:
+                snap[rel] = full.stat().st_mtime_ns
+            except OSError:
+                continue
+        return snap
+
+    prev = _snapshot()
+    cands, _ = scan_repo(repo, repo.name, sorted(prev.keys()), rules, set())
+    print(f"WATCH_INIT: files={len(prev)} findings={len(cands)} repo={repo.name}")
+    if args.once:
+        return 0
+
+    cycles = 0
+    try:
+        while True:
+            time.sleep(max(0.05, args.interval))
+            cycles += 1
+            cur = _snapshot()
+            changed = sorted(rel for rel, mtime in cur.items() if prev.get(rel) != mtime)
+            if changed:
+                ch_cands, _ = scan_repo(repo, repo.name, changed, rules, set())
+                print(f"WATCH_UPDATE: changed={len(changed)} findings={len(ch_cands)} files={','.join(changed[:5])}")
+                for c in ch_cands[:10]:
+                    print(f"  [{c['severity'].upper()}] {c['rule_id']} {c['file']}:{c['line_start']}")
+            prev = cur
+            if args.max_cycles > 0 and cycles >= args.max_cycles:
+                break
+    except KeyboardInterrupt:
+        print("WATCH_STOPPED")
+    return 0
+
+
+_NESTED_QUANT_RE = re.compile(r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*]")
+_CWE_FMT_RE = re.compile(r"^CWE-\d+$")
+_VALID_SEVS = frozenset({"info", "low", "medium", "high", "critical"})
+_REDOS_PROBES = ("a" * 24 + "!", " " * 24 + "!", "x" * 24 + "@")
+
+
+def _cmd_validate_rules(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec validate-rules", description="Validate built-in rule packs and custom .appsec.toml rules.")
+    parser.add_argument("--packs-dir", default="", help="Rule packs directory (default: shared/rule_packs).")
+    parser.add_argument("--policy", default="", help="Optional .appsec.toml policy file to validate custom rules.")
+    parser.add_argument("--json", action="store_true", help="Emit JSON report.")
+    args = parser.parse_args(argv)
+
+    shared_dir = _ensure_shared_on_path()
+    packs_dir = Path(args.packs_dir).resolve() if args.packs_dir else (shared_dir / "rule_packs")
+    errors: list[str] = []
+    seen_ids: set[str] = set()
+    rules_checked = 0
+
+    def _check_rule(r: dict[str, object], src: str) -> None:
+        nonlocal rules_checked
+        rules_checked += 1
+        rid = str(r.get("id") or "").strip()
+        if not rid:
+            errors.append(f"{src}: missing rule id")
+            return
+        if rid in seen_ids:
+            errors.append(f"{src}: duplicate rule id '{rid}'")
+        seen_ids.add(rid)
+        for req_key in ("title", "category", "default_severity", "file_globs", "pattern"):
+            if not r.get(req_key):
+                errors.append(f"{src}:{rid}: missing required field '{req_key}'")
+        sev = str(r.get("default_severity") or "").lower()
+        if sev and sev not in _VALID_SEVS:
+            errors.append(f"{src}:{rid}: invalid severity '{sev}'")
+        cwe = str(r.get("cwe") or "").strip()
+        if cwe and not _CWE_FMT_RE.match(cwe):
+            errors.append(f"{src}:{rid}: invalid CWE format '{cwe}'")
+        pat = str(r.get("pattern") or "")
+        if pat:
+            try:
+                comp = re.compile(pat, re.MULTILINE)
+                for probe in _REDOS_PROBES:
+                    t0 = time.monotonic()
+                    comp.search(probe)
+                    if (time.monotonic() - t0) > 0.25:
+                        errors.append(f"{src}:{rid}: slow regex probe (>0.25s, ReDoS risk)")
+                        break
+            except re.error as exc:
+                errors.append(f"{src}:{rid}: invalid regex: {exc}")
+        if _NESTED_QUANT_RE.search(pat):
+            # Warn/error only on literal nested quantifiers outside character classes
+            if not rid.startswith("WEB-REDOS"):
+                errors.append(f"{src}:{rid}: potential nested quantifier (ReDoS risk) in pattern")
+        guard = r.get("exclude_guard")
+        if guard:
+            try:
+                re.compile(str(guard), re.MULTILINE)
+            except re.error as exc:
+                errors.append(f"{src}:{rid}: invalid exclude_guard regex: {exc}")
+
+    if packs_dir.is_dir():
+        for pf in sorted(packs_dir.glob("*.json")):
+            try:
+                data = json.loads(pf.read_text(encoding="utf-8"))
+                if not isinstance(data, list):
+                    errors.append(f"{pf.name}: pack must be a JSON array")
+                    continue
+                for r in data:
+                    if isinstance(r, dict):
+                        _check_rule(r, pf.name)
+            except (OSError, json.JSONDecodeError) as exc:
+                errors.append(f"{pf.name}: invalid JSON: {exc}")
+    else:
+        errors.append(f"packs directory not found: {packs_dir}")
+
+    if args.policy:
+        from policy_loader import load_policy  # noqa: E402
+
+        pp = Path(args.policy).resolve()
+        try:
+            pol = load_policy(pp)
+            for cr in pol.get("custom_rules", []):
+                _check_rule(cr, pp.name)
+        except ValueError as exc:
+            errors.append(f"{pp.name}: {exc}")
+
+    report = {"schema_version": "1.0.0", "rules_checked": rules_checked, "error_count": len(errors), "errors": errors, "valid": not errors}
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"VALIDATE_RULES: checked={rules_checked} errors={len(errors)} status={'PASS' if not errors else 'FAIL'}")
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+    return 0 if not errors else 2
+
+
+def _cmd_fuzz_rules(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec fuzz-rules", description="Mutate golden rule fixtures to detect brittle regexes.")
+    parser.add_argument("--fixtures-dir", default="", help="Path to evals/fixtures directory.")
+    parser.add_argument("--json", action="store_true", help="Emit JSON report.")
+    args = parser.parse_args(argv)
+
+    _ensure_shared_on_path()
+    from scan_rules import _load_rule_packs, scan_repo  # noqa: E402
+
+    root = Path(__file__).resolve().parent
+    fix_dir = Path(args.fixtures_dir).resolve() if args.fixtures_dir else (root / "evals" / "fixtures")
+    if not fix_dir.is_dir():
+        print(f"ERROR: fixtures directory not found: {fix_dir}", file=sys.stderr)
+        return 1
+
+    mutations = (
+        ("crlf", lambda s: s.replace("\r\n", "\n").replace("\n", "\r\n")),
+        ("extra_ws", lambda s: re.sub(r"\(\s*", "(  ", s)),
+        ("leading_comment", lambda s: "// appsec fuzz header\n" + s if not s.startswith("#") else "# appsec fuzz header\n" + s),
+        ("trailing_spaces", lambda s: "\n".join(ln + "   " for ln in s.splitlines()) + "\n"),
+    )
+
+    brittle: list[dict[str, str]] = []
+    tested = 0
+    with tempfile.TemporaryDirectory(prefix="appsec-fuzz-") as tmp:
+        tmp_dir = Path(tmp)
+        for pack_dir in sorted(p for p in fix_dir.iterdir() if p.is_dir()):
+            pack_name = pack_dir.name
+            try:
+                rules = _load_rule_packs(pack_name, None)
+            except ValueError:
+                continue
+            for rule_dir in sorted(p for p in pack_dir.iterdir() if p.is_dir()):
+                rule_id = rule_dir.name
+                vuln_files = sorted(rule_dir.glob("vulnerable.*"))
+                if not vuln_files:
+                    continue
+                vf = vuln_files[0]
+                orig = vf.read_text(encoding="utf-8", errors="replace")
+                if rule_id in ("AGENT-UNI-001",):
+                    continue
+                # Confirm original matches before mutating
+                base_dir = tmp_dir / f"{rule_id}_base"
+                base_dir.mkdir(parents=True, exist_ok=True)
+                (base_dir / vf.name).write_text(orig, encoding="utf-8")
+                base_hits, _ = scan_repo(base_dir, "fuzz", [vf.name], rules, set(), include_tests=True)
+                if rule_id not in {h["rule_id"] for h in base_hits}:
+                    continue
+                for mname, mfn in mutations:
+                    tested += 1
+                    mut_dir = tmp_dir / f"{rule_id}_{mname}"
+                    mut_dir.mkdir(parents=True, exist_ok=True)
+                    (mut_dir / vf.name).write_text(mfn(orig), encoding="utf-8")
+                    mhits, _ = scan_repo(mut_dir, "fuzz", [vf.name], rules, set(), include_tests=True)
+                    if rule_id not in {h["rule_id"] for h in mhits}:
+                        brittle.append({"pack": pack_name, "rule_id": rule_id, "mutation": mname, "file": vf.name})
+
+    report = {"schema_version": "1.0.0", "mutations_tested": tested, "brittle_count": len(brittle), "brittle": brittle}
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"FUZZ_RULES: mutations={tested} brittle={len(brittle)}")
+        for b in brittle[:10]:
+            print(f"  [BRITTLE] {b['rule_id']} mutation={b['mutation']} ({b['pack']}/{b['file']})")
+    return 0
+
+
 def _dispatch_module(subcmd: str, remaining_args: list[str]) -> int:
     spec = COMMAND_REGISTRY[subcmd]
     shared_dir = _resolve_shared_dir()
@@ -1070,6 +1369,21 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == "attest":
         return _cmd_attest(rest)
+
+    if cmd == "sarif-diff":
+        return _cmd_sarif_diff(rest)
+
+    if cmd == "watch":
+        return _cmd_watch(rest)
+
+    if cmd == "validate-rules":
+        return _cmd_validate_rules(rest)
+
+    if cmd == "fuzz-rules":
+        return _cmd_fuzz_rules(rest)
+
+    if cmd == "exit-codes":
+        return _cmd_exit_codes(rest)
 
     if cmd == "mcp":
         return _dispatch_module("mcp-audit", rest)

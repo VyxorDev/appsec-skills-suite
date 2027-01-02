@@ -57,6 +57,8 @@ def generate_aibom(
     model_task: dict[str, str] = {}
     sdk_occ: dict[str, list[dict[str, Any]]] = {}
     services: list[dict[str, Any]] = []
+    unsafe_artifacts: list[dict[str, str]] = []
+    unsafe_model_exts = {".pkl", ".pickle", ".pt", ".pth", ".ckpt", ".joblib", ".bin"}
 
     for dirpath, dirnames, filenames in os.walk(repo, followlinks=False):
         if not include_tests:
@@ -69,6 +71,17 @@ def generate_aibom(
                 continue
             low = fname.lower()
             rel = full.relative_to(repo).as_posix()
+            ext = full.suffix.lower()
+
+            # Flag unsafe pickle/PyTorch weight artifacts (prefer safetensors / weights_only=True)
+            if ext in unsafe_model_exts and not low.endswith("requirements.bin"):
+                unsafe_artifacts.append({
+                    "rule_id": "ASI-MODEL-001",
+                    "severity": "high" if ext in (".pkl", ".pickle", ".pt", ".ckpt", ".joblib") else "medium",
+                    "file": rel,
+                    "extension": ext,
+                    "recommendation": "Convert weights to .safetensors or ensure torch.load(..., weights_only=True).",
+                })
 
             # Discover MCP server definitions (command/endpoint metadata ONLY — NEVER env secrets!)
             if low in MCP_CONFIG_NAMES:
@@ -213,6 +226,7 @@ def generate_aibom(
         "components": components,
         "services": services,
         "dependencies": [{"ref": root_ref, "dependsOn": sorted(set(dep_refs))}],
+        "model_safety_warnings": unsafe_artifacts,
     }
 
 
