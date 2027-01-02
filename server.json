@@ -1,17 +1,17 @@
 {
-  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.VyxorDev/appsec-skills-suite",
-  "description": "Offline, zero-dependency AppSec, Python AST taint, AI/MCP supply-chain, CycloneDX 1.7 BOM, and SARIF 2.1.0 MCP server.",
+  "description": "Offline zero-dep AppSec, AST taint, AI/MCP supply-chain, CycloneDX BOM & SARIF MCP server.",
   "repository": {
     "url": "https://github.com/VyxorDev/appsec-skills-suite",
     "source": "github"
   },
-  "version": "3.0.0",
+  "version": "3.0.1",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "appsec-skills-suite",
-      "version": "3.0.0",
+      "version": "3.0.1",
       "transport": {
         "type": "stdio"
       },

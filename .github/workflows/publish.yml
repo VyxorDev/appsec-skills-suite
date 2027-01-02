@@ -87,3 +87,54 @@ jobs:
           repository-url: https://test.pypi.org/legacy/
           attestations: true
           print-hash: true
+
+  publish-mcp:
+    name: Publish to MCP Registry (OIDC)
+    needs: publish
+    if: ${{ github.event_name == 'release' || inputs.target == 'pypi' }}
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download and SHA-256 verify mcp-publisher v1.8.70
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error \
+            -o mcp-publisher_linux_amd64.tar.gz \
+            "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.70/mcp-publisher_linux_amd64.tar.gz"
+          echo "bfdebe5c6667cf365dfc55c43c7d477f98788476a9a1075f3df3dd9e0c231a80  mcp-publisher_linux_amd64.tar.gz" | sha256sum -c -
+          tar -xzf mcp-publisher_linux_amd64.tar.gz mcp-publisher
+          chmod +x mcp-publisher
+
+      - name: Wait for PyPI package metadata with mcp-name marker
+        run: |
+          python - <<'PY'
+          import json, time, urllib.request
+          ver = json.load(open("server.json"))["version"]
+          url = f"https://pypi.org/pypi/appsec-skills-suite/{ver}/json"
+          for attempt in range(1, 13):
+              try:
+                  with urllib.request.urlopen(url, timeout=15) as r:
+                      data = json.load(r)
+                  desc = data.get("info", {}).get("description", "")
+                  if "mcp-name: io.github.VyxorDev/appsec-skills-suite" in desc:
+                      print(f"PYPI_READY: {ver} verified on attempt {attempt}")
+                      break
+              except Exception as exc:
+                  print(f"Waiting for PyPI ({attempt}/12): {exc}")
+              time.sleep(10)
+          else:
+              raise SystemExit(f"Timed out waiting for PyPI {ver} with mcp-name marker")
+          PY
+
+      - name: Validate server.json against official MCP Registry
+        run: ./mcp-publisher validate server.json
+
+      - name: Login via GitHub OIDC and publish to MCP Registry
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish server.json
