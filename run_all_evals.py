@@ -49,6 +49,7 @@ SUITES: tuple[tuple[str, list[str]], ...] = (
     ("framework-posture-matrix", [sys.executable, "evals/framework-posture/run_evals.py"]),
     ("benchmark-harness", [sys.executable, "evals/benchmark/run_evals.py"]),
     ("v29-hardening-units", [sys.executable, "evals/v29-hardening/run_evals.py"]),
+    ("v3-release-checks", [sys.executable, "evals/v3-release/run_evals.py"]),
 )
 
 

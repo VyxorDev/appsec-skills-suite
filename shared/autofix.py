@@ -15,8 +15,41 @@ import sys
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 EXCLUDED_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", "vendor", "fixtures"})
+
+CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
+
+TRANSFORM_META: dict[str, dict[str, str]] = {
+    "py:yaml.safe_load": {
+        "confidence": "high",
+        "explanation": "Replaces unsafe yaml.load() with yaml.safe_load() to prevent arbitrary object deserialization.",
+    },
+    "py:hashlib.sha256": {
+        "confidence": "medium",
+        "explanation": "Replaces hashlib.md5/sha1() with hashlib.sha256(); review if used only for non-security checksums.",
+    },
+    "openapi:https-server": {
+        "confidence": "high",
+        "explanation": "Upgrades non-localhost OpenAPI server URL from http:// to https://.",
+    },
+    "mcp:additionalProperties-false": {
+        "confidence": "high",
+        "explanation": "Sets additionalProperties: false on MCP tool inputSchema to block unexpected parameters.",
+    },
+    "gha:permissions-contents-read": {
+        "confidence": "high",
+        "explanation": "Adds least-privilege top-level 'permissions: contents: read' to GitHub Actions workflow.",
+    },
+}
+
+
+def _patch_confidence(transforms: list[str]) -> str:
+    if not transforms:
+        return "low"
+    ranks = [CONFIDENCE_RANK.get(TRANSFORM_META.get(t, {}).get("confidence", "medium"), 2) for t in transforms]
+    min_rank = min(ranks)
+    return {1: "low", 2: "medium", 3: "high"}.get(min_rank, "medium")
 
 YAML_LOAD_RE = re.compile(r"\byaml\.load\s*\(([^,)\n]+)\)")
 MD5_SHA1_RE = re.compile(r"\bhashlib\.(?:md5|sha1)\s*\(")
@@ -118,11 +151,13 @@ def propose_fixes(
     repo: Path,
     apply: bool = False,
     verify_cmd: str | None = None,
+    min_confidence: str = "low",
 ) -> dict[str, Any]:
     patches: list[str] = []
     proposed: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
     backups: dict[Path, str] = {}
+    min_rank = CONFIDENCE_RANK.get(min_confidence.lower(), 1)
 
     for dirpath, dirnames, filenames in os.walk(repo, followlinks=False):
         dirnames[:] = sorted(d for d in dirnames if d.lower() not in EXCLUDED_DIRS)
@@ -158,6 +193,14 @@ def propose_fixes(
                 new_text, transforms = _transform_workflow_yaml(raw)
 
             if transforms and new_text != raw:
+                conf = _patch_confidence(transforms)
+                if CONFIDENCE_RANK.get(conf, 2) < min_rank:
+                    skipped.append({"file": rel, "reason": f"confidence '{conf}' below min-confidence '{min_confidence}'"})
+                    continue
+                explanations = {
+                    t: TRANSFORM_META.get(t, {}).get("explanation", "Safe deterministic security hardening.")
+                    for t in transforms
+                }
                 diff = "".join(
                     difflib.unified_diff(
                         raw.splitlines(keepends=True),
@@ -167,7 +210,15 @@ def propose_fixes(
                     )
                 )
                 patches.append(diff)
-                proposed.append({"file": rel, "transforms": transforms, "applied": apply})
+                proposed.append(
+                    {
+                        "file": rel,
+                        "transforms": transforms,
+                        "confidence": conf,
+                        "explanations": explanations,
+                        "applied": apply,
+                    }
+                )
                 if apply:
                     backups[full] = raw
                     full.write_text(new_text, encoding="utf-8")
@@ -236,6 +287,17 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="Optional command (e.g. 'pytest') to run after --apply; rolls back all edits on non-zero exit.",
     )
+    parser.add_argument(
+        "--min-confidence",
+        default="low",
+        choices=("low", "medium", "high"),
+        help="Only propose/apply patches meeting this confidence level (default: low).",
+    )
+    parser.add_argument(
+        "--validate-findings",
+        default="",
+        help="Optional finding JSON path to validate against finding-schema.json and correlate with patches.",
+    )
     args = parser.parse_args(argv)
 
     repo = Path(args.repo).resolve()
@@ -243,8 +305,49 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: repo directory not found: {repo}", file=sys.stderr)
         return 1
 
+    validation_summary: dict[str, Any] | None = None
+    if args.validate_findings:
+        vf_path = Path(args.validate_findings).resolve()
+        if not vf_path.is_file():
+            print(f"ERROR: findings file not found: {vf_path}", file=sys.stderr)
+            return 1
+        try:
+            from validate_finding import DEFAULT_SCHEMA_PATH, load_json, validate_finding as _vf
+
+            schema = load_json(DEFAULT_SCHEMA_PATH)
+            data = load_json(vf_path)
+            records = [data] if isinstance(data, dict) else (data if isinstance(data, list) else [])
+            err_count = 0
+            for idx, rec in enumerate(records):
+                err_count += len(_vf(rec, schema, f"$[{idx}]"))
+            validation_summary = {
+                "file": vf_path.name,
+                "records": len(records),
+                "valid": err_count == 0,
+                "error_count": err_count,
+            }
+        except (OSError, json.JSONDecodeError, ImportError) as exc:
+            print(f"ERROR: failed to validate findings: {exc}", file=sys.stderr)
+            return 1
+
     verify_cmd = args.verify_cmd.strip() or None
-    result = propose_fixes(repo, apply=bool(args.apply), verify_cmd=verify_cmd)
+    result = propose_fixes(
+        repo,
+        apply=bool(args.apply),
+        verify_cmd=verify_cmd,
+        min_confidence=args.min_confidence,
+    )
+    if validation_summary is not None:
+        result["findings_validation"] = validation_summary
+        patched_files = {item["file"] for item in result["proposed"]}
+        result["matched_patch_files"] = sorted(
+            {
+                str((rec.get("target") or {}).get("file", "")).replace("\\", "/")
+                for rec in records
+                if isinstance(rec, dict)
+            }
+            & patched_files
+        )
     if args.out_patch:
         p_out = Path(args.out_patch).resolve()
         p_out.parent.mkdir(parents=True, exist_ok=True)

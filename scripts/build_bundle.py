@@ -27,7 +27,7 @@ license: MIT
 compatibility: "Requires Python 3.11+ and git (zero external dependencies)"
 metadata:
   author: "VyxorDev"
-  version: "2.8.0"
+  version: "3.0.0"
 ---
 
 # appsec-suite-bundle

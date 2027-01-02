@@ -35,7 +35,8 @@ def main() -> int:
             print(f"FAIL: benchmark exited {proc.returncode}: {proc.stderr or proc.stdout}", file=sys.stderr)
             return 1
         data = json.loads(out_path.read_text(encoding="utf-8"))
-        assert data["cases_run"] >= 6, f"expected >=6 cases, got {data['cases_run']}"
+        assert data["cases_run"] >= 32, f"expected >=32 cases, got {data['cases_run']}"
+        assert len(data["by_pack"]) == 8, f"expected 8 packs, got {sorted(data['by_pack'])}"
         assert data["passed"] is True
         assert data["overall"]["precision"] >= 0.8
         assert data["overall"]["recall"] >= 0.8

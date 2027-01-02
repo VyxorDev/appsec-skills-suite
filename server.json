@@ -1,0 +1,34 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "io.github.VyxorDev/appsec-skills-suite",
+  "description": "Offline, zero-dependency AppSec, Python AST taint, AI/MCP supply-chain, CycloneDX 1.7 BOM, and SARIF 2.1.0 MCP server.",
+  "repository": {
+    "url": "https://github.com/VyxorDev/appsec-skills-suite",
+    "source": "github"
+  },
+  "version": "3.0.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "appsec-skills-suite",
+      "version": "3.0.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "PYTHONUTF8",
+          "description": "Force UTF-8 stdio encoding on Windows.",
+          "isRequired": false,
+          "default": "1"
+        },
+        {
+          "name": "PYTHONUNBUFFERED",
+          "description": "Disable stdout buffering for crisp JSON-RPC framing.",
+          "isRequired": false,
+          "default": "1"
+        }
+      ]
+    }
+  ]
+}

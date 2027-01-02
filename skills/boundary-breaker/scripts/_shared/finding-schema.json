@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "finding-schema.json",
   "title": "Finding Record",
-  "description": "Unified finding/lead contract shared by skills and scanners in appsec-skills-suite (v0.3.0 additive).",
+  "description": "Unified finding/lead contract shared by skills and scanners in appsec-skills-suite (v1.0.0 stable schema, backwards-compatible with v0.1.0-v0.3.0).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -204,6 +204,10 @@
     "remediation": {
       "type": ["string", "null"],
       "description": "Optional concise remediation guidance."
+    },
+    "autofix_hint": {
+      "type": ["string", "null"],
+      "description": "Optional deterministic autofix transform ID or patch hint (e.g. py:yaml.safe_load)."
     }
   }
 }

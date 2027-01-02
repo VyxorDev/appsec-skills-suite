@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Unified zero-dependency CLI entrypoint for VyxorDev/appsec-skills-suite (v2.9.0).
+"""Unified zero-dependency CLI entrypoint for VyxorDev/appsec-skills-suite (v3.0.0).
 
 Uses lazy dispatch so startup (`--help`, `--version`, `list`) never eagerly imports
-the 28 underlying engine modules.
+the 29 underlying engine modules.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-VERSION = "2.9.0"
+VERSION = "3.0.0"
 APP_NAME = "appsec-skills-suite"
 
 
@@ -201,8 +201,9 @@ def _print_help() -> None:
         "",
         "Meta commands:",
         "  --version, -V       Print version and exit",
-        "  list [--json]       List all 28 subcommands grouped by category",
+        "  list [--json]       List all 29 subcommands grouped by category",
         "  doctor [--json]     Run non-destructive environment diagnostics",
+        "  init [options]      Generate MCP config (antigravity/claude/cursor) or GitHub Action workflow",
         "",
         "Engine subcommands (pass --help after any subcommand for native flags):",
     ]
@@ -213,7 +214,7 @@ def _print_help() -> None:
 
 
 def _cmd_list(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="appsec list", description="List all 28 CLI subcommands.")
+    parser = argparse.ArgumentParser(prog="appsec list", description="List all 29 CLI subcommands.")
     parser.add_argument("--json", action="store_true", help="Output structured JSON.")
     args = parser.parse_args(argv)
 
@@ -309,6 +310,137 @@ def _cmd_doctor(argv: list[str]) -> int:
     return 0 if healthy else 1
 
 
+def _build_mcp_config(launcher: str) -> dict[str, object]:
+    if launcher == "uvx":
+        cmd = "uvx"
+        args = ["--from", APP_NAME, "appsec-mcp"]
+    elif launcher == "pipx":
+        cmd = "pipx"
+        args = ["run", "--spec", APP_NAME, "appsec-mcp"]
+    else:
+        cmd = "appsec-mcp"
+        args = []
+    return {
+        "mcpServers": {
+            APP_NAME: {
+                "command": cmd,
+                "args": args,
+                "env": {
+                    "PYTHONUTF8": "1",
+                    "PYTHONUNBUFFERED": "1",
+                },
+            }
+        }
+    }
+
+
+_GHA_WORKFLOW_TEMPLATE = f"""name: AppSec Scan
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  appsec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - id: appsec
+        uses: VyxorDev/appsec-skills-suite@v{VERSION}
+        with:
+          target: .
+          fail-on: high
+          sarif-output: appsec-results.sarif
+          pr-comments-output: pr-comments.json
+      - if: always()
+        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        with:
+          sarif_file: ${{{{ steps.appsec.outputs.sarif-path }}}}
+"""
+
+
+def _cmd_init(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="appsec init",
+        description="Generate copy-paste MCP client config or GitHub Actions workflow.",
+    )
+    parser.add_argument(
+        "--target",
+        default="antigravity",
+        choices=("antigravity", "claude", "cursor", "gha", "all"),
+        help="Integration target to generate (default: antigravity).",
+    )
+    parser.add_argument(
+        "--use",
+        default="uvx",
+        choices=("uvx", "pipx", "appsec-mcp"),
+        help="MCP launcher binary for generated client configs (default: uvx).",
+    )
+    parser.add_argument(
+        "--out",
+        default=".",
+        help="Directory where files are written when --write is set (default: .).",
+    )
+    parser.add_argument(
+        "--write",
+        action="store_true",
+        help="Write generated starter files under --out instead of only printing.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print generated artifact metadata and content as JSON.",
+    )
+    args = parser.parse_args(argv)
+
+    mcp_json = json.dumps(_build_mcp_config(args.use), indent=2) + "\n"
+    targets: dict[str, tuple[str, str]] = {
+        "antigravity": ("mcp_config.json", mcp_json),
+        "claude": (".mcp.json", mcp_json),
+        "cursor": (".cursor/mcp.json", mcp_json),
+        "gha": (".github/workflows/appsec.yml", _GHA_WORKFLOW_TEMPLATE),
+    }
+
+    selected = list(targets.keys()) if args.target == "all" else [args.target]
+    out_root = Path(args.out).resolve()
+    emitted: list[dict[str, str]] = []
+    for key in selected:
+        rel_path, content = targets[key]
+        if args.write:
+            dest = out_root / rel_path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(content, encoding="utf-8", newline="\n")
+        emitted.append({"target": key, "path": rel_path, "content": content})
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "name": APP_NAME,
+                    "version": VERSION,
+                    "launcher": args.use,
+                    "wrote_files": bool(args.write),
+                    "artifacts": emitted,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    for item in emitted:
+        action = "WROTE" if args.write else "TEMPLATE"
+        print(f"# [{action}] {item['target']} -> {item['path']}")
+        print(item["content"].rstrip())
+    return 0
+
+
 def _dispatch_module(subcmd: str, remaining_args: list[str]) -> int:
     spec = COMMAND_REGISTRY[subcmd]
     shared_dir = _resolve_shared_dir()
@@ -369,6 +501,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == "doctor":
         return _cmd_doctor(rest)
+
+    if cmd == "init":
+        return _cmd_init(rest)
 
     if cmd == "mcp":
         return _dispatch_module("mcp-audit", rest)

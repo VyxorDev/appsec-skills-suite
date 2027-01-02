@@ -125,6 +125,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", help="Optional output path for benchmark report JSON.")
     parser.add_argument("--min-precision", type=float, default=0.8, help="Fail with exit 2 if precision < threshold.")
     parser.add_argument("--min-recall", type=float, default=0.8, help="Fail with exit 2 if recall < threshold.")
+    parser.add_argument("--show-packs", action="store_true", help="Print per-pack precision/recall breakdown.")
     args = parser.parse_args(argv)
 
     corpus_path = Path(args.corpus).resolve()
@@ -148,6 +149,12 @@ def main(argv: list[str] | None = None) -> int:
         f"precision={ov['precision']:.4f} recall={ov['recall']:.4f} f1={ov['f1']:.4f} "
         f"passed={report['passed']}"
     )
+    if args.show_packs:
+        for pack, m in report["by_pack"].items():
+            print(
+                f"  pack={pack:<20} tp={m['tp']} fp={m['fp']} fn={m['fn']} "
+                f"precision={m['precision']:.4f} recall={m['recall']:.4f} f1={m['f1']:.4f}"
+            )
     return 0 if report["passed"] else 2
 
 

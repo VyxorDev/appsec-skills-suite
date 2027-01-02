@@ -30,7 +30,7 @@ SEVERITY_RANK: dict[str, int] = {
 }
 
 EXCLUDED_DIRS = frozenset(
-    {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", "vendor", "fixtures"}
+    {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", "vendor", "fixtures", "_shared"}
 )
 
 IGNORE_DIRECTIVE_RE = re.compile(

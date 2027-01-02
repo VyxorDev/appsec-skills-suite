@@ -18,8 +18,10 @@ from validate_finding import DEFAULT_SCHEMA_PATH, load_json, validate_finding  #
 
 SARIF_SCHEMA_URI = "https://json.schemastore.org/sarif-2.1.0.json"
 TOOL_NAME = "appsec-skills-suite"
-TOOL_VERSION = "2.9.0"
+TOOL_VERSION = "3.0.0"
 TOOL_INFO_URI = "https://github.com/VyxorDev/appsec-skills-suite"
+
+CONFIDENCE_RANK: dict[str, int] = {"low": 1, "medium": 2, "high": 3}
 
 SEVERITY_TO_SECURITY_SCORE: dict[str, str] = {
     "info": "1.0",
@@ -254,6 +256,7 @@ def build_pr_review_comments(findings: list[dict[str, Any]]) -> list[dict[str, A
         if not path or path == "unknown" or not isinstance(line_no, int) or isinstance(line_no, bool) or line_no < 1:
             continue
         sev = str(rec.get("severity", "medium")).upper()
+        conf = str(rec.get("confidence", "high")).lower()
         title = str(rec.get("title") or rec.get("id") or "Security finding")
         remediation = str(
             rec.get("remediation")
@@ -262,13 +265,14 @@ def build_pr_review_comments(findings: list[dict[str, Any]]) -> list[dict[str, A
         ).strip()
         cwe = str(rec.get("cwe") or "").strip()
         meta = f" ({cwe})" if cwe else ""
-        body = f"**[{sev}]** {title}{meta}\n\nRemediation: {remediation}"
+        body = f"**[{sev} | conf:{conf}]** {title}{meta}\n\nRemediation: {remediation}"
         comments.append(
             {
                 "path": path,
                 "line": line_no,
                 "side": "RIGHT",
                 "severity": sev.lower(),
+                "confidence": conf,
                 "body": body,
             }
         )
@@ -292,6 +296,12 @@ def main(argv: list[str] | None = None) -> int:
         default="none",
         choices=("none", "owasp-agentic-2026", "nist-ai-ssdf", "all"),
         help="Optional compliance framework tag/posture enrichment.",
+    )
+    parser.add_argument(
+        "--min-confidence",
+        default="low",
+        choices=("low", "medium", "high"),
+        help="Filter exported SARIF results and PR comments to findings meeting this confidence level (default: low).",
     )
     args = parser.parse_args(argv)
 
@@ -325,6 +335,14 @@ def main(argv: list[str] | None = None) -> int:
         for err in errors:
             print(f"  - {err}", file=sys.stderr)
         return 1
+
+    min_conf_rank = CONFIDENCE_RANK.get(args.min_confidence, 1)
+    if min_conf_rank > 1:
+        records = [
+            rec
+            for rec in records
+            if CONFIDENCE_RANK.get(str(rec.get("confidence", "high")).lower(), 2) >= min_conf_rank
+        ]
 
     posture_obj: dict[str, Any] | None = None
     if args.framework != "none":
