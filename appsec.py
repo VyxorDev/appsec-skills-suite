@@ -221,6 +221,9 @@ def _print_help() -> None:
         "  mcp-drift           Verify local/repo MCP config files against committed mcp-tools.lock.json",
         "  rule new            Scaffold a custom rule JSON entry + paired vulnerable/patched fixtures",
         "  completions         Generate zero-dep bash, zsh, or powershell tab-completion scripts",
+        "  lsp                 Zero-dep stdio LSP server emitting inline diagnostics & code actions",
+        "  aggregate           Merge multi-repo SARIF/posture JSONs into org score & Markdown/CSV leaderboard",
+        "  explain <RULE_ID>   Print rule regex, CWE, guard, remediation hint, and minimal repro snippet",
         "  exit-codes [--json] Print standardized deterministic exit-code matrix (0/1/2/3)",
         "",
         "Engine subcommands (pass --help after any subcommand for native flags):",
@@ -494,15 +497,64 @@ def _generate_tailored_policy(repo: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
+_GITLAB_CI_TEMPLATE = """stages:
+  - security
+
+appsec_audit:
+  stage: security
+  image: python:3.12-slim
+  script:
+    - pip install --no-cache-dir appsec-skills-suite
+    - appsec audit --repo . --format sarif --out gl-appsec-report.sarif --fail-on high
+  artifacts:
+    when: always
+    paths:
+      - gl-appsec-report.sarif
+"""
+
+_BITBUCKET_CI_TEMPLATE = """pipelines:
+  default:
+    - step:
+        name: AppSec Audit
+        image: python:3.12-slim
+        script:
+          - pip install --no-cache-dir appsec-skills-suite
+          - appsec audit --repo . --format sarif --out appsec-results.sarif --fail-on high
+        artifacts:
+          - appsec-results.sarif
+"""
+
+_AZDO_CI_TEMPLATE = """trigger:
+  - main
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - task: UsePythonVersion@0
+    inputs:
+      versionSpec: '3.12'
+  - script: |
+      pip install --no-cache-dir appsec-skills-suite
+      appsec audit --repo . --format junit --out appsec-junit.xml --fail-on high
+    displayName: Run AppSec Audit
+  - task: PublishTestResults@2
+    condition: always()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: appsec-junit.xml
+"""
+
+
 def _cmd_init(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="appsec init",
-        description="Generate copy-paste MCP client config, GitHub Actions workflow, or tailored .appsec.toml.",
+        description="Generate copy-paste MCP client config, CI workflow (gha/gitlab/bitbucket/azdo), or tailored .appsec.toml.",
     )
     parser.add_argument(
         "--target",
         default="antigravity",
-        choices=("antigravity", "claude", "cursor", "gha", "policy", "all"),
+        choices=("antigravity", "claude", "cursor", "gha", "gitlab", "bitbucket", "azdo", "policy", "all"),
         help="Integration target to generate (default: antigravity).",
     )
     parser.add_argument(
@@ -539,6 +591,9 @@ def _cmd_init(argv: list[str]) -> int:
         "claude": (".mcp.json", mcp_json),
         "cursor": (".cursor/mcp.json", mcp_json),
         "gha": (".github/workflows/appsec.yml", _GHA_WORKFLOW_TEMPLATE),
+        "gitlab": (".gitlab-ci.yml", _GITLAB_CI_TEMPLATE),
+        "bitbucket": ("bitbucket-pipelines.yml", _BITBUCKET_CI_TEMPLATE),
+        "azdo": ("azure-pipelines.yml", _AZDO_CI_TEMPLATE),
     }
 
     if args.target == "policy":
@@ -655,6 +710,7 @@ def _cmd_audit(argv: list[str]) -> int:
     parser.add_argument("--timings", action="store_true", help="Print scan timing telemetry.")
     parser.add_argument("--blame-owners", action="store_true", help="Enrich findings with git-blame last commit authors.")
     parser.add_argument("--step-summary", action="store_true", help="Append Markdown summary table to $GITHUB_STEP_SUMMARY.")
+    parser.add_argument("--max-findings", type=int, default=-1, help="Noise-budget ratchet: exit 2 only if total merged findings > N.")
     parser.add_argument("--strict", action="store_true", help="Exit 3 if expired/invalid baseline entries exist.")
     parser.add_argument("--attest", default="", help="Optional path to emit a signed SHA-256 audit attestation manifest.")
     parser.add_argument("--hmac-key-env", default="", help="Optional env var name containing HMAC-SHA256 signing key for --attest.")
@@ -835,6 +891,9 @@ def _cmd_audit(argv: list[str]) -> int:
         threshold = SEVERITY_RANK[effective_fail]
         if any(SEVERITY_RANK.get(str(r.get("severity", "info")).lower(), 0) >= threshold for r in merged):
             return 2
+    if args.max_findings >= 0 and len(merged) > args.max_findings:
+        print(f"RATCHET_FAIL: findings={len(merged)} max_findings={args.max_findings}", file=sys.stderr)
+        return 2
     if args.strict and expired_baseline:
         print(f"STRICT_DRIFT: expired_baseline_count={len(expired_baseline)}", file=sys.stderr)
         return 3
@@ -1407,7 +1466,7 @@ def _cmd_completions(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     all_cmds = sorted(
         set(COMMAND_REGISTRY.keys())
-        | {"list", "doctor", "init", "audit", "baseline", "attest", "sarif-diff", "watch", "validate-rules", "fuzz-rules", "mcp-drift", "rule", "completions", "exit-codes"}
+        | {"list", "doctor", "init", "audit", "baseline", "attest", "sarif-diff", "watch", "validate-rules", "fuzz-rules", "mcp-drift", "rule", "completions", "lsp", "aggregate", "explain", "exit-codes"}
     )
     joined = " ".join(all_cmds)
     if args.shell == "bash":
@@ -1417,6 +1476,207 @@ def _cmd_completions(argv: list[str]) -> int:
     else:
         ps_list = ", ".join(f"'{c}'" for c in all_cmds)
         print(f"Register-ArgumentCompleter -Native -CommandName appsec -ScriptBlock {{\n  param($wordToComplete, $commandAst, $cursorPosition)\n  @({ps_list}) | Where-Object {{ $_ -like \"$wordToComplete*\" }} | ForEach-Object {{ [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) }}\n}}")
+    return 0
+
+
+def _cmd_explain(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec explain", description="Explain a rule ID with regex, CWE, guard, remediation, and repro snippet.")
+    parser.add_argument("rule_id", help="Rule ID to inspect (e.g. WEB-CMD-001).")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output.")
+    args = parser.parse_args(argv)
+
+    shared_dir = _ensure_shared_on_path()
+    packs_dir = shared_dir / "rule_packs"
+    target_id = args.rule_id.strip().upper()
+    root = Path(__file__).resolve().parent
+
+    for pf in sorted(packs_dir.glob("*.json")):
+        rules = json.loads(pf.read_text(encoding="utf-8"))
+        for r in rules:
+            if str(r.get("id", "")).upper() != target_id:
+                continue
+            repro = ""
+            fix_dir = root / "evals" / "fixtures" / pf.stem / r["id"]
+            if fix_dir.is_dir():
+                vfiles = sorted(fix_dir.glob("vulnerable.*"))
+                if vfiles:
+                    repro = vfiles[0].read_text(encoding="utf-8", errors="replace").strip()
+            info = {
+                "id": r["id"],
+                "pack": pf.stem,
+                "title": r.get("title", ""),
+                "severity": r.get("default_severity", ""),
+                "cwe": r.get("cwe", ""),
+                "file_globs": r.get("file_globs", []),
+                "pattern": r.get("pattern", ""),
+                "exclude_guard": r.get("exclude_guard"),
+                "remediation_hint": r.get("remediation_hint", ""),
+                "repro_snippet": repro,
+            }
+            if args.json:
+                print(json.dumps(info, indent=2))
+            else:
+                print(f"{info['id']} [{info['severity'].upper()}] ({info['pack']}, {info['cwe'] or 'no-CWE'})")
+                print(f"  Title:       {info['title']}")
+                print(f"  Globs:       {', '.join(info['file_globs'])}")
+                print(f"  Pattern:     {info['pattern']}")
+                print(f"  Guard:       {info['exclude_guard'] or '<none>'}")
+                print(f"  Remediation: {info['remediation_hint']}")
+                if repro:
+                    print("  Repro:\n    " + "\n    ".join(repro.splitlines()[:8]))
+            return 0
+    print(f"ERROR: rule ID not found: {args.rule_id}", file=sys.stderr)
+    return 1
+
+
+def _cmd_aggregate(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec aggregate", description="Merge multiple repo SARIF/posture JSONs into one org-wide leaderboard.")
+    parser.add_argument("--inputs", nargs="+", required=True, help="SARIF or posture JSON paths.")
+    parser.add_argument("--format", default="md", choices=("md", "csv", "json"), help="Output format (default: md).")
+    parser.add_argument("--out", default="", help="Optional output file path.")
+    args = parser.parse_args(argv)
+
+    rows: list[dict[str, object]] = []
+    for raw_p in args.inputs:
+        p = Path(raw_p).resolve()
+        if not p.is_file():
+            print(f"ERROR: input not found: {p}", file=sys.stderr)
+            return 1
+        data = json.loads(p.read_text(encoding="utf-8-sig"))
+        repo_label = str(data.get("repo") or p.stem)
+        if isinstance(data.get("runs"), list):
+            errs = warns = notes = 0
+            for run in data["runs"]:
+                for res in run.get("results", []) or []:
+                    lvl = str(res.get("level", "warning")).lower()
+                    if lvl == "error":
+                        errs += 1
+                    elif lvl == "warning":
+                        warns += 1
+                    else:
+                        notes += 1
+            total = errs + warns + notes
+            score = max(0, 100 - errs * 10 - warns * 3 - notes)
+            rows.append({"repo": repo_label, "score": score, "total": total, "error": errs, "warning": warns, "note": notes})
+        else:
+            score = int(data.get("score") or data.get("posture_score") or 0)
+            total = int(data.get("finding_count") or 0)
+            rows.append({"repo": repo_label, "score": score, "total": total, "error": 0, "warning": 0, "note": 0})
+
+    rows.sort(key=lambda r: (-int(r["score"]), int(r["total"]), str(r["repo"])))
+    avg_score = round(sum(int(r["score"]) for r in rows) / len(rows), 1) if rows else 0.0
+    if args.format == "json":
+        rendered = json.dumps({"schema_version": "1.0.0", "repo_count": len(rows), "avg_score": avg_score, "leaderboard": rows}, indent=2) + "\n"
+    elif args.format == "csv":
+        lines = ["repo,score,total,error,warning,note"]
+        for r in rows:
+            lines.append(f"{r['repo']},{r['score']},{r['total']},{r['error']},{r['warning']},{r['note']}")
+        rendered = "\n".join(lines) + "\n"
+    else:
+        lines = [
+            f"## Org Security Leaderboard (avg score: {avg_score}/100)",
+            "",
+            "| Rank | Repo | Score | Total | Error | Warning | Note |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for idx, r in enumerate(rows, start=1):
+            lines.append(f"| {idx} | `{r['repo']}` | {r['score']} | {r['total']} | {r['error']} | {r['warning']} | {r['note']} |")
+        rendered = "\n".join(lines) + "\n"
+
+    if args.out:
+        out_p = Path(args.out).resolve()
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(rendered, encoding="utf-8")
+    sys.stdout.write(rendered)
+    return 0
+
+
+def _cmd_lsp(argv: list[str]) -> int:
+    """Minimal zero-dependency stdio JSON-RPC 2.0 LSP server for inline squiggles and code-actions."""
+    _ensure_shared_on_path()
+    from scan_rules import _load_rule_packs, scan_repo  # noqa: E402
+    from urllib.parse import unquote, urlparse  # noqa: E402
+
+    rules = _load_rule_packs("auto", None)
+    sev_map = {"critical": 1, "high": 1, "medium": 2, "low": 3, "info": 3}
+
+    def _send(obj: dict[str, object]) -> None:
+        raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        sys.stdout.buffer.write(f"Content-Length: {len(raw)}\r\n\r\n".encode("ascii") + raw)
+        sys.stdout.buffer.flush()
+
+    def _read_msg() -> dict[str, object] | None:
+        headers: dict[str, str] = {}
+        while True:
+            line = sys.stdin.buffer.readline()
+            if not line:
+                return None
+            if line in (b"\r\n", b"\n"):
+                break
+            if b":" in line:
+                k, v = line.decode("ascii", errors="replace").split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+        length = int(headers.get("content-length", "0"))
+        if length <= 0:
+            return None
+        body = sys.stdin.buffer.read(length)
+        return json.loads(body.decode("utf-8"))
+
+    def _diagnose(uri: str, text: str | None = None) -> list[dict[str, object]]:
+        parsed = urlparse(uri)
+        fpath = Path(unquote(parsed.path.lstrip("/") if os.name == "nt" and len(parsed.path) > 2 and parsed.path[2] == ":" else parsed.path))
+        diags: list[dict[str, object]] = []
+        with tempfile.TemporaryDirectory(prefix="appsec-lsp-") as td:
+            tdir = Path(td)
+            name = fpath.name or "buffer.py"
+            content = text if text is not None else (fpath.read_text(encoding="utf-8", errors="replace") if fpath.is_file() else "")
+            (tdir / name).write_text(content, encoding="utf-8")
+            cands, _ = scan_repo(tdir, "lsp", [name], rules, set(), include_tests=True)
+            for c in cands:
+                ln = max(0, int(c["line_start"]) - 1)
+                diags.append({
+                    "range": {"start": {"line": ln, "character": 0}, "end": {"line": ln, "character": 120}},
+                    "severity": sev_map.get(str(c["severity"]).lower(), 2),
+                    "code": c["rule_id"],
+                    "source": "appsec",
+                    "message": f"{c['title']} — {c.get('remediation_hint', '')}",
+                })
+        return diags
+
+    while True:
+        msg = _read_msg()
+        if msg is None:
+            break
+        method = msg.get("method")
+        mid = msg.get("id")
+        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+        if method == "initialize":
+            _send({
+                "jsonrpc": "2.0",
+                "id": mid,
+                "result": {
+                    "capabilities": {"textDocumentSync": 1, "codeActionProvider": True},
+                    "serverInfo": {"name": APP_NAME, "version": VERSION},
+                },
+            })
+        elif method in ("textDocument/didOpen", "textDocument/didSave"):
+            td_doc = params.get("textDocument") if isinstance(params.get("textDocument"), dict) else {}
+            uri = str(td_doc.get("uri") or "")
+            txt = td_doc.get("text") if isinstance(td_doc.get("text"), str) else None
+            if uri:
+                _send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": _diagnose(uri, txt)}})
+        elif method == "textDocument/codeAction":
+            ctx = params.get("context") if isinstance(params.get("context"), dict) else {}
+            actions = [
+                {"title": f"Suppress {d.get('code')} (add appsec-ignore)", "kind": "quickfix"}
+                for d in (ctx.get("diagnostics") or [])
+                if isinstance(d, dict) and d.get("code")
+            ]
+            _send({"jsonrpc": "2.0", "id": mid, "result": actions})
+        elif method == "shutdown":
+            _send({"jsonrpc": "2.0", "id": mid, "result": None})
+        elif method == "exit":
+            break
     return 0
 
 
@@ -1458,9 +1718,11 @@ def main_mcp(argv: list[str] | None = None) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
 
-    # Preserve raw clean stdout framing for stdio JSON-RPC 2.0 MCP server.
+    # Preserve raw clean stdout framing for stdio JSON-RPC 2.0 MCP & LSP servers.
     if args and args[0] == "mcp-serve":
         return _dispatch_module("mcp-serve", args[1:])
+    if args and args[0] == "lsp":
+        return _cmd_lsp(args[1:])
 
     _utf8_stdio()
 
@@ -1513,6 +1775,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == "completions":
         return _cmd_completions(rest)
+
+    if cmd == "explain":
+        return _cmd_explain(rest)
+
+    if cmd == "aggregate":
+        return _cmd_aggregate(rest)
+
+    if cmd == "lsp":
+        return _cmd_lsp(rest)
 
     if cmd == "exit-codes":
         return _cmd_exit_codes(rest)

@@ -55,6 +55,7 @@ SUITES: tuple[tuple[str, list[str]], ...] = (
     ("v33-features", [sys.executable, "evals/v33-features/run_evals.py"]),
     ("v34-features", [sys.executable, "evals/v34-features/run_evals.py"]),
     ("v35-features", [sys.executable, "evals/v35-features/run_evals.py"]),
+    ("v36-features", [sys.executable, "evals/v36-features/run_evals.py"]),
 )
 
 

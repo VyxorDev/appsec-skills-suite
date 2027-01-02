@@ -175,5 +175,21 @@
     ],
     "remediation_hint": "Prefer JSON/protobuf with explicit size limits for untrusted network or file inputs.",
     "cwe": "CWE-502"
+  },
+  {
+    "id": "SYS-FFI-001",
+    "title": "Dynamic native-extension or FFI library load path (ctypes/cffi/node-ffi/koffi)",
+    "category": "ffi-boundary",
+    "default_severity": "high",
+    "file_globs": ["*.py", "*.js", "*.ts"],
+    "pattern": "(?:ctypes\\.CDLL|ctypes\\.cdll\\.LoadLibrary|\\.dlopen|ffi\\.Library|koffi\\.load)\\s*\\(\\s*(?![\"'])",
+    "exclude_guard": "(?:allowlist|verify_sha256|TRUSTED_LIBS)",
+    "capability_provides": ["rce"],
+    "capability_requires": ["authenticated_user"],
+    "triage_questions": [
+      "Can an attacker influence the shared-library path or pass unchecked struct sizes across FFI?"
+    ],
+    "remediation_hint": "Load native libraries from fixed absolute/verified paths and validate buffer/struct sizes at the FFI boundary.",
+    "cwe": "CWE-427"
   }
 ]

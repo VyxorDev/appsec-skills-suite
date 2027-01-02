@@ -119,6 +119,33 @@ def audit_workflow_text(text: str, rel: str) -> list[dict[str, Any]]:
                 }
             )
 
+        # CI artifact & release integrity checks
+        if re.search(r"actions/upload-artifact@", line):
+            tail_block = "\n".join(lines[idx : min(len(lines), idx + 8)])
+            if re.search(r"(?i)(?:\.env\b|\.pem\b|id_rsa|credentials|secret)", tail_block):
+                findings.append(
+                    {
+                        "rule_id": "GHA-ARTIFACT-SECRET-001",
+                        "severity": "high",
+                        "cwe": "CWE-200",
+                        "file": rel,
+                        "line": idx,
+                        "title": "Workflow uploads sensitive file (.env/credentials/key) as CI artifact",
+                    }
+                )
+        if re.search(r"(?:gh\s+release\s+create|softprops/action-gh-release|pypa/gh-action-pypi-publish)", line):
+            if not re.search(r"(?i)(?:SHA256SUMS|sha256sum|attest-build-provenance|build_checksums|sigstore|cosign)", text):
+                findings.append(
+                    {
+                        "rule_id": "GHA-RELEASE-INTEGRITY-001",
+                        "severity": "medium",
+                        "cwe": "CWE-353",
+                        "file": rel,
+                        "line": idx,
+                        "title": "Release/publish step missing SHA256SUMS checksum or attestation generation",
+                    }
+                )
+
         um = USES_RE.match(line)
         if um:
             ref = um.group(1)

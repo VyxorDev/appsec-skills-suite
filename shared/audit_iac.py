@@ -134,6 +134,54 @@ def _audit_k8s_or_compose(text: str, rel: str) -> list[dict[str, Any]]:
     return findings
 
 
+def _audit_proxy_config(text: str, rel: str) -> list[dict[str, Any]]:
+    """Audit Nginx, Caddy, and Apache configs for autoindex, alias traversal, missing HSTS/CSP, and exposed /.git|/metrics."""
+    findings: list[dict[str, Any]] = []
+    has_server = bool(re.search(r"(?i)(?:server\s*\{|<VirtualHost|\{\s*$|\breverse_proxy\b)", text))
+    if has_server and not re.search(r"(?i)Strict-Transport-Security", text):
+        findings.append({"rule_id": "IAC-PROXY-001", "severity": "medium", "cwe": "CWE-319", "file": rel, "line": 1, "title": "Reverse-proxy config missing Strict-Transport-Security (HSTS) header"})
+    if has_server and not re.search(r"(?i)Content-Security-Policy", text):
+        findings.append({"rule_id": "IAC-PROXY-001", "severity": "low", "cwe": "CWE-693", "file": rel, "line": 1, "title": "Reverse-proxy config missing Content-Security-Policy (CSP) header"})
+    for idx, line in enumerate(text.splitlines(), start=1):
+        st = line.strip()
+        if st.startswith("#"):
+            continue
+        if re.search(r"(?i)(?:autoindex\s+on|Options\s+\+?Indexes)", st):
+            findings.append({"rule_id": "IAC-PROXY-001", "severity": "medium", "cwe": "CWE-548", "file": rel, "line": idx, "title": f"Directory listing enabled: {st}"})
+        if re.search(r"(?i)location\s+/[A-Za-z0-9_-]+\s*\{[^}]*\balias\s+/[^;]*", st):
+            findings.append({"rule_id": "IAC-PROXY-001", "severity": "high", "cwe": "CWE-22", "file": rel, "line": idx, "title": "Nginx location without trailing slash paired with alias (off-by-slash traversal risk)"})
+        if re.search(r"(?i)(?:location\s+/?(?:metrics|\.git)\b|reverse_proxy.*metrics)", st) and not re.search(r"(?i)deny\s+all", text):
+            findings.append({"rule_id": "IAC-PROXY-001", "severity": "high", "cwe": "CWE-200", "file": rel, "line": idx, "title": f"Sensitive path exposed in proxy config without deny all: {st}"})
+    # Multi-line nginx alias check: location /static { \n alias /var/www/static/; }
+    for m in re.finditer(r"(?i)location\s+(/[A-Za-z0-9_-]+)\s*\{([^}]*)\}", text):
+        loc_path, body = m.group(1), m.group(2)
+        if not loc_path.endswith("/") and re.search(r"\balias\s+/", body):
+            ln = text.count("\n", 0, m.start()) + 1
+            findings.append({"rule_id": "IAC-PROXY-001", "severity": "high", "cwe": "CWE-22", "file": rel, "line": ln, "title": f"Nginx location '{loc_path}' lacks trailing slash with alias (path traversal risk)"})
+    return findings
+
+
+def _audit_db_config(text: str, rel: str) -> list[dict[str, Any]]:
+    """Audit SQL migrations and pg_hba.conf for GRANT ALL, SUPERUSER, wildcard %, trust auth, and plaintext creds."""
+    findings: list[dict[str, Any]] = []
+    is_hba = rel.lower().endswith("pg_hba.conf")
+    for idx, line in enumerate(text.splitlines(), start=1):
+        st = line.strip()
+        if not st or st.startswith(("#", "--")):
+            continue
+        if is_hba and re.search(r"\btrust\s*$", st):
+            findings.append({"rule_id": "IAC-DB-001", "severity": "critical", "cwe": "CWE-306", "file": rel, "line": idx, "title": f"PostgreSQL pg_hba.conf uses passwordless 'trust' auth: {st}"})
+        if re.search(r"(?i)\bGRANT\s+ALL\b", st):
+            findings.append({"rule_id": "IAC-DB-001", "severity": "high", "cwe": "CWE-250", "file": rel, "line": idx, "title": f"Overly permissive database GRANT ALL: {st}"})
+        if re.search(r"(?i)\bSUPERUSER\b", st):
+            findings.append({"rule_id": "IAC-DB-001", "severity": "high", "cwe": "CWE-250", "file": rel, "line": idx, "title": f"Database SUPERUSER privilege granted: {st}"})
+        if re.search(r"""(?i)['"]%['"]""", st) and re.search(r"(?i)\b(?:GRANT|CREATE\s+USER|IDENTIFIED\s+BY)\b", st):
+            findings.append({"rule_id": "IAC-DB-001", "severity": "high", "cwe": "CWE-284", "file": rel, "line": idx, "title": f"Wildcard '%' database host allows remote access from any IP: {st}"})
+        if re.search(r"""(?i)\bIDENTIFIED\s+BY\s+['"][^'"]{4,}['"]|\bWITH\s+(?:ENCRYPTED\s+)?PASSWORD\s+['"][^'"]{4,}['"]""", st):
+            findings.append({"rule_id": "IAC-DB-001", "severity": "critical", "cwe": "CWE-798", "file": rel, "line": idx, "title": "Plaintext credential hardcoded in SQL migration/config"})
+    return findings
+
+
 def _audit_terraform(text: str, rel: str) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     # Check ingress blocks with non-443 port + 0.0.0.0/0 or ::/0
@@ -572,6 +620,16 @@ def audit_iac_repo(repo: Path, include_tests: bool = False) -> tuple[list[dict[s
                 text = full.read_text(encoding="utf-8", errors="replace")
                 tf_files.append((rel, text))
                 findings.extend(_audit_terraform(text, rel))
+            elif low.endswith((".conf", ".htaccess")) or low in ("caddyfile", "nginx.conf", "httpd.conf", "apache2.conf", "pg_hba.conf"):
+                files_checked += 1
+                text = full.read_text(encoding="utf-8", errors="replace")
+                if low == "pg_hba.conf":
+                    findings.extend(_audit_db_config(text, rel))
+                else:
+                    findings.extend(_audit_proxy_config(text, rel))
+            elif low.endswith(".sql"):
+                files_checked += 1
+                findings.extend(_audit_db_config(full.read_text(encoding="utf-8", errors="replace"), rel))
             elif low.endswith((".yml", ".yaml")):
                 text = full.read_text(encoding="utf-8", errors="replace")
                 findings.extend(_check_yaml_anchor_bomb(text, rel))

@@ -237,6 +237,44 @@ def scan_git_history(repo: Path, max_commits: int = 50) -> tuple[list[dict[str, 
     return findings, len(commits_seen)
 
 
+def check_secret_rotation_age(repo: Path, max_age_days: int = 90) -> list[dict[str, Any]]:
+    """Cross-check .env.example/config keys against git log to flag stale rotation ages."""
+    import time as _time
+
+    now_ts = int(_time.time())
+    findings: list[dict[str, Any]] = []
+    targets = [p for p in (repo / ".env.example", repo / ".env.template", repo / ".env.sample") if p.is_file()]
+    for env_file in targets:
+        rel = env_file.relative_to(repo).as_posix()
+        for idx, raw in enumerate(env_file.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+            m = re.match(r"^\s*([A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD)[A-Z0-9_]*)\s*=", raw)
+            if not m:
+                continue
+            key_name = m.group(1)
+            proc = subprocess.run(
+                ["git", "log", "-1", "--format=%ct", "-S", key_name, "--", rel],
+                cwd=repo,
+                shell=False,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip().isdigit():
+                last_ts = int(proc.stdout.strip())
+                age_days = max(0, (now_ts - last_ts) // 86400)
+                if age_days > max_age_days:
+                    findings.append({
+                        "rule_id": "SEC-ROTATE-001",
+                        "severity": "medium",
+                        "cwe": "CWE-798",
+                        "file": rel,
+                        "line": idx,
+                        "age_days": age_days,
+                        "title": f"Secret key '{key_name}' in {rel} has not rotated in {age_days} days (max={max_age_days})",
+                    })
+    return findings
+
+
 def scan_repo_secrets(repo: Path, include_tests: bool = False) -> tuple[list[dict[str, Any]], int]:
     findings: list[dict[str, Any]] = []
     files_scanned = 0
@@ -271,6 +309,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--staged", action="store_true", help="Scan only staged git diff (--cached) added lines.")
     parser.add_argument("--history", action="store_true", help="Scan git commit history diffs for previously leaked credentials.")
     parser.add_argument("--max-commits", type=int, default=50, help="Max commits to inspect with --history (default: 50).")
+    parser.add_argument("--max-secret-age", type=int, default=0, help="Flag secret keys in .env.example unchanged in git for >N days.")
     parser.add_argument("--include-tests", action="store_true", help="Include evals/ and tests/ directories.")
     parser.add_argument("--out", help="Optional output JSON report path.")
     parser.add_argument(
@@ -293,6 +332,8 @@ def main(argv: list[str] | None = None) -> int:
             findings, files_scanned = _scan_staged(repo)
         else:
             findings, files_scanned = scan_repo_secrets(repo, include_tests=bool(args.include_tests))
+        if int(args.max_secret_age) > 0:
+            findings.extend(check_secret_rotation_age(repo, max_age_days=int(args.max_secret_age)))
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

@@ -670,6 +670,93 @@ def inspect_python_archive(archive_path: Path) -> list[dict[str, Any]]:
     return findings
 
 
+def audit_submodules(repo: Path) -> list[dict[str, Any]]:
+    """Flag unpinned/modified git submodules and insecure HTTP submodule URLs."""
+    import subprocess as _sp
+
+    findings: list[dict[str, Any]] = []
+    gm = repo / ".gitmodules"
+    if gm.is_file():
+        text = gm.read_text(encoding="utf-8", errors="replace")
+        for idx, line in enumerate(text.splitlines(), start=1):
+            m = re.search(r"^\s*url\s*=\s*(http://\S+|git://\S+)", line, re.IGNORECASE)
+            if m:
+                findings.append({
+                    "rule_id": "SUBMOD-HTTP-001",
+                    "severity": "high",
+                    "cwe": "CWE-494",
+                    "file": ".gitmodules",
+                    "line": idx,
+                    "title": f"Insecure non-HTTPS git submodule URL: {m.group(1)}",
+                })
+            if re.search(r"^\s*branch\s*=", line, re.IGNORECASE):
+                findings.append({
+                    "rule_id": "SUBMOD-UNPIN-001",
+                    "severity": "medium",
+                    "cwe": "CWE-829",
+                    "file": ".gitmodules",
+                    "line": idx,
+                    "title": f"Submodule tracks floating branch instead of pinned commit SHA: {line.strip()}",
+                })
+    if (repo / ".git").exists():
+        proc = _sp.run(["git", "submodule", "status"], cwd=repo, shell=False, text=True, capture_output=True, check=False)
+        if proc.returncode == 0:
+            for ln in proc.stdout.splitlines():
+                if ln.startswith("+"):
+                    findings.append({
+                        "rule_id": "SUBMOD-MODIFIED-001",
+                        "severity": "medium",
+                        "cwe": "CWE-494",
+                        "file": ".gitmodules",
+                        "line": 1,
+                        "title": f"Vendored submodule commit differs from recorded SHA: {ln.strip()}",
+                    })
+    return findings
+
+
+def check_dependency_confusion(repo: Path, allowlist_path: Path) -> list[dict[str, Any]]:
+    """Flag private internal package names declared without scoped registry protection or matching public ecosystems."""
+    raw = json.loads(allowlist_path.read_text(encoding="utf-8-sig"))
+    internal_pkgs: set[str] = set()
+    if isinstance(raw, list):
+        internal_pkgs = {_norm_pkg(str(x)) for x in raw if str(x).strip()}
+    elif isinstance(raw, dict):
+        for k in ("internal_packages", "packages"):
+            if isinstance(raw.get(k), list):
+                internal_pkgs.update(_norm_pkg(str(x)) for x in raw[k] if str(x).strip())
+    if not internal_pkgs:
+        return []
+
+    findings: list[dict[str, Any]] = []
+    # Check requirements.txt / pyproject.toml / package.json
+    declared: list[tuple[str, str, str]] = []
+    for req in sorted(repo.glob("requirements*.txt")):
+        for name, _ in _parse_requirements_txt(req):
+            declared.append(("pypi", name, req.name))
+    pyp = repo / "pyproject.toml"
+    if pyp.is_file():
+        for name, _ in _parse_pyproject_toml(pyp):
+            declared.append(("pypi", name, "pyproject.toml"))
+    pkgj = repo / "package.json"
+    if pkgj.is_file():
+        for name, _ in _parse_package_json(pkgj):
+            declared.append(("npm", name, "package.json"))
+
+    for eco, name, src in declared:
+        norm = _norm_pkg(name)
+        if norm in internal_pkgs or (eco == "npm" and not name.startswith("@") and norm in internal_pkgs):
+            findings.append({
+                "rule_id": "DEP-CONFUSION-001",
+                "severity": "critical",
+                "cwe": "CWE-427",
+                "ecosystem": eco,
+                "package": name,
+                "file": src,
+                "title": f"Internal package '{name}' ({eco}) risks cross-ecosystem dependency confusion against public registry",
+            })
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -684,6 +771,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default="", help="Target repository directory.")
     parser.add_argument("--diff-lock", nargs=2, metavar=("OLD_LOCK", "NEW_LOCK"), help="Diff two lockfiles for downgrades, registry swaps, or new install scripts.")
     parser.add_argument("--inspect-archive", default="", help="Offline inspect a Python wheel (.whl) or sdist (.tar.gz/.zip) archive.")
+    parser.add_argument("--audit-submodules", action="store_true", help="Check .gitmodules and vendored submodules for HTTP URLs, floating branches, or drift.")
+    parser.add_argument("--internal-allowlist", default="", help="JSON file listing private internal package names to check for dependency confusion.")
     parser.add_argument("--out", help="Optional output JSON report path.")
     parser.add_argument(
         "--verify-registries",
@@ -744,6 +833,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     findings, checked_count = scan_dependencies(repo, verify_registries=bool(args.verify_registries))
+    if args.audit_submodules:
+        findings.extend(audit_submodules(repo))
+    if args.internal_allowlist:
+        al_path = Path(args.internal_allowlist).resolve()
+        if not al_path.is_file():
+            print(f"ERROR: allowlist not found: {al_path}", file=sys.stderr)
+            return 1
+        findings.extend(check_dependency_confusion(repo, al_path))
     payload = {
         "schema_version": SCHEMA_VERSION,
         "repo": repo.name,

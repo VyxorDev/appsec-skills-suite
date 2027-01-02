@@ -246,8 +246,8 @@ def main() -> int:
         pvr = _run(["validate-rules", "--json"])
         assert pvr.returncode == 0, pvr.stdout + pvr.stderr
         vr = json.loads(pvr.stdout)
-        assert vr["valid"] is True and vr["rules_checked"] == 74, vr
-        print("PASS: #39 validate-rules validated 74 rules with 0 errors")
+        assert vr["valid"] is True and vr["rules_checked"] == 83, vr
+        print("PASS: #39 validate-rules validated 83 rules with 0 errors")
 
         # #40 fuzz-rules differential fixture fuzzer
         pfr = _run(["fuzz-rules", "--json"])
