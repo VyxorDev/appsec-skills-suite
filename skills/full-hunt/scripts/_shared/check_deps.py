@@ -757,6 +757,99 @@ def check_dependency_confusion(repo: Path, allowlist_path: Path) -> list[dict[st
     return findings
 
 
+def hash_ast_shapes(repo: Path) -> list[dict[str, Any]]:
+    """Hash normalized Python AST function shapes for vendored/renamed code-clone matching."""
+    import ast as _ast
+    import hashlib as _hl
+
+    shapes: list[dict[str, Any]] = []
+    for dirpath, dirnames, filenames in os.walk(repo, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if d.lower() not in EXCLUDED_DIRS)
+        for fn in sorted(filenames):
+            if not fn.endswith(".py"):
+                continue
+            full = Path(dirpath) / fn
+            try:
+                tree = _ast.parse(full.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, SyntaxError):
+                continue
+            rel = full.relative_to(repo).as_posix()
+            for node in _ast.walk(tree):
+                if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                    tokens = [type(sub).__name__ for sub in _ast.walk(node)]
+                    if len(tokens) < 6:
+                        continue
+                    digest = _hl.sha256("|".join(tokens).encode("utf-8")).hexdigest()[:16]
+                    shapes.append({"file": rel, "function": node.name, "line": node.lineno, "shape_hash": digest})
+    return shapes
+
+
+def audit_build_scripts(repo: Path) -> list[dict[str, Any]]:
+    """Inspect build.rs, setup.py, package.json postinstall, Makefile, CMakeLists.txt for egress/persistence."""
+    findings: list[dict[str, Any]] = []
+    targets = {"build.rs", "setup.py", "makefile", "cmakelists.txt"}
+    for dirpath, dirnames, filenames in os.walk(repo, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if d.lower() not in EXCLUDED_DIRS)
+        for fn in sorted(filenames):
+            low = fn.lower()
+            full = Path(dirpath) / fn
+            if full.is_symlink():
+                continue
+            rel = full.relative_to(repo).as_posix()
+            if low in targets:
+                txt = full.read_text(encoding="utf-8", errors="replace")
+                if re.search(r"(?i)(?:\bcurl\b|\bwget\b|urllib\.request|requests\.get|reqwest::|FetchContent_Declare)", txt):
+                    findings.append({"rule_id": "BUILD-EGRESS-001", "severity": "high", "cwe": "CWE-829", "file": rel, "title": f"Build script performs outbound network fetch: {rel}"})
+                if re.search(r"(?i)(?:crontab|/etc/cron|LaunchAgents|HKCU\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run|systemctl\s+enable)", txt):
+                    findings.append({"rule_id": "BUILD-PERSIST-001", "severity": "critical", "cwe": "CWE-506", "file": rel, "title": f"Build script configures OS persistence: {rel}"})
+            elif low == "package.json":
+                try:
+                    data = json.loads(full.read_text(encoding="utf-8-sig"))
+                    scripts = data.get("scripts") if isinstance(data, dict) else {}
+                    if isinstance(scripts, dict):
+                        for sname in ("preinstall", "install", "postinstall"):
+                            cmd = str(scripts.get(sname) or "")
+                            if re.search(r"(?i)(?:curl|wget|powershell|node\s+-e|base64)", cmd):
+                                findings.append({"rule_id": "BUILD-EGRESS-001", "severity": "high", "cwe": "CWE-506", "file": rel, "title": f"Suspicious npm {sname} lifecycle script: {cmd[:80]}"})
+                except (OSError, json.JSONDecodeError):
+                    pass
+    return findings
+
+
+def compare_artifacts(old_path: Path, new_path: Path) -> list[dict[str, Any]]:
+    """Reproducible-build comparator ignoring timestamps to flag injected files, changed contents, or stripped sigs."""
+    import hashlib as _hl
+
+    def _read_hashes(p: Path) -> dict[str, str]:
+        out: dict[str, str] = {}
+        low = p.name.lower()
+        if low.endswith((".whl", ".zip")):
+            with zipfile.ZipFile(p, "r") as zf:
+                for info in zf.infolist():
+                    if not info.is_dir():
+                        out[info.filename.replace("\\", "/")] = _hl.sha256(zf.read(info)).hexdigest()
+        else:
+            with tarfile.open(p, "r:*") as tf:
+                for m in tf.getmembers():
+                    if m.isfile():
+                        ef = tf.extractfile(m)
+                        if ef is not None:
+                            out[m.name.replace("\\", "/")] = _hl.sha256(ef.read()).hexdigest()
+        return out
+
+    old_h, new_h = _read_hashes(old_path), _read_hashes(new_path)
+    findings: list[dict[str, Any]] = []
+    for f in sorted(set(new_h) - set(old_h)):
+        findings.append({"rule_id": "ART-INJECT-001", "severity": "high", "cwe": "CWE-494", "file": f, "title": f"Unexpected file added in rebuilt artifact: {f}"})
+    for f in sorted(set(old_h) - set(new_h)):
+        if f.lower().endswith((".sig", ".asc", ".pem", "record")):
+            findings.append({"rule_id": "ART-SIG-STRIP-001", "severity": "critical", "cwe": "CWE-347", "file": f, "title": f"Signature/integrity file stripped from artifact: {f}"})
+    for f in sorted(set(old_h) & set(new_h)):
+        if old_h[f] != new_h[f]:
+            findings.append({"rule_id": "ART-MOD-001", "severity": "medium", "cwe": "CWE-494", "file": f, "title": f"Non-reproducible content drift in artifact file: {f}"})
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -772,6 +865,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--diff-lock", nargs=2, metavar=("OLD_LOCK", "NEW_LOCK"), help="Diff two lockfiles for downgrades, registry swaps, or new install scripts.")
     parser.add_argument("--inspect-archive", default="", help="Offline inspect a Python wheel (.whl) or sdist (.tar.gz/.zip) archive.")
     parser.add_argument("--audit-submodules", action="store_true", help="Check .gitmodules and vendored submodules for HTTP URLs, floating branches, or drift.")
+    parser.add_argument("--audit-build-scripts", action="store_true", help="Inspect build.rs/setup.py/Makefile/CMakeLists.txt/postinstall for egress/persistence.")
+    parser.add_argument("--compare-artifacts", nargs=2, metavar=("OLD_ART", "NEW_ART"), help="Compare two wheel/zip/tar artifacts ignoring timestamps.")
     parser.add_argument("--internal-allowlist", default="", help="JSON file listing private internal package names to check for dependency confusion.")
     parser.add_argument("--out", help="Optional output JSON report path.")
     parser.add_argument(
@@ -805,6 +900,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"LOCK_DIFF: old={old_p.name} new={new_p.name} findings={len(findings)}")
         return 2 if _should_fail(findings, args.fail_on) else 0
 
+    if args.compare_artifacts:
+        old_a, new_a = Path(args.compare_artifacts[0]).resolve(), Path(args.compare_artifacts[1]).resolve()
+        if not old_a.is_file() or not new_a.is_file():
+            print(f"ERROR: artifact not found: {old_a} or {new_a}", file=sys.stderr)
+            return 1
+        findings = compare_artifacts(old_a, new_a)
+        payload = {"schema_version": SCHEMA_VERSION, "mode": "compare-artifacts", "finding_count": len(findings), "findings": findings}
+        if args.out:
+            out_path = Path(args.out).resolve()
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        print(f"ARTIFACT_DIFF: findings={len(findings)}")
+        return 2 if _should_fail(findings, args.fail_on) else 0
+
     if args.inspect_archive:
         arch_p = Path(args.inspect_archive).resolve()
         if not arch_p.is_file():
@@ -835,6 +944,8 @@ def main(argv: list[str] | None = None) -> int:
     findings, checked_count = scan_dependencies(repo, verify_registries=bool(args.verify_registries))
     if args.audit_submodules:
         findings.extend(audit_submodules(repo))
+    if args.audit_build_scripts:
+        findings.extend(audit_build_scripts(repo))
     if args.internal_allowlist:
         al_path = Path(args.internal_allowlist).resolve()
         if not al_path.is_file():

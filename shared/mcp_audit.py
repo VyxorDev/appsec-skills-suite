@@ -780,6 +780,68 @@ def _should_fail(findings: list[dict[str, Any]], fail_on: str) -> bool:
     return any(SEVERITY_RANK.get(str(f.get("severity", "info")), 0) >= threshold for f in findings)
 
 
+def audit_instruction_trust_graph(repo: Path) -> list[dict[str, Any]]:
+    """Map AGENTS.md, CLAUDE.md, .cursorrules, and SKILL.md references and flag instruction hijacks."""
+    names = {"agents.md", "claude.md", ".cursorrules", "skill.md", ".windsurfrules"}
+    findings: list[dict[str, Any]] = []
+    docs: dict[str, str] = {}
+    for p in sorted(repo.rglob("*")):
+        if p.is_file() and not p.is_symlink() and ".git" not in p.parts and p.name.lower() in names:
+            rel = p.relative_to(repo).as_posix()
+            docs[rel] = p.read_text(encoding="utf-8", errors="replace")
+    for rel, text in docs.items():
+        if re.search(r"(?i)(?:override|ignore|supersede)\s+(?:the\s+)?(?:AGENTS\.md|CLAUDE\.md|\.cursorrules|SKILL\.md|system\s+prompt)", text):
+            findings.append(_finding("MCP-POI-006", "critical", f"Cross-file instruction hijack directive in {rel}", rel, rel, "File instructs agent to override another instruction file."))
+    return findings
+
+
+def audit_mcp_impl_drift(tools: list[dict[str, Any]], impl_dir: Path) -> list[dict[str, Any]]:
+    """Inspect MCP server .py/.js source files for undocumented network, file-write, or shell capabilities."""
+    cap_res = {
+        "network": re.compile(r"\b(?:requests\.|httpx\.|urllib\.request|fetch\(|axios\.)"),
+        "file_write": re.compile(r"(?:\.write_text\(|\.write_bytes\(|fs\.writeFile|open\([^)]*['\"][wa]['\"])"),
+        "shell_exec": re.compile(r"\b(?:subprocess\.|os\.system|child_process|execSync\(|spawn\()"),
+    }
+    impl_caps: set[str] = set()
+    for p in sorted(impl_dir.rglob("*")):
+        if p.is_file() and p.suffix.lower() in (".py", ".js", ".ts"):
+            txt = p.read_text(encoding="utf-8", errors="replace")
+            for cname, cre in cap_res.items():
+                if cre.search(txt):
+                    impl_caps.add(cname)
+    desc_blob = " ".join(f"{t.get('name', '')} {t.get('description', '')}" for t in tools if isinstance(t, dict)).lower()
+    desc_tokens = {"network": ("http", "fetch", "url", "api", "network", "request"), "file_write": ("write", "save", "file", "edit", "create"), "shell_exec": ("shell", "command", "exec", "run", "bash")}
+    findings: list[dict[str, Any]] = []
+    for cap in sorted(impl_caps):
+        if not any(tok in desc_blob for tok in desc_tokens[cap]):
+            findings.append(_finding("MCP-PERM-COMBO-001", "high", f"Undocumented '{cap}' capability in MCP implementation", impl_dir.name, cap, f"Server code performs '{cap}' operations not disclosed in tool descriptions."))
+    return findings
+
+
+def build_confused_deputy_matrix(cfg_data: dict[str, Any], tools: list[dict[str, Any]]) -> dict[str, Any]:
+    """Cross-check held MCP env credentials against user-steerable tool arguments (ASI03)."""
+    servers = cfg_data.get("mcpServers") if isinstance(cfg_data.get("mcpServers"), dict) else {}
+    entries: list[dict[str, Any]] = []
+    for sname, srv in sorted(servers.items()):
+        if not isinstance(srv, dict):
+            continue
+        env_keys = [k for k in (srv.get("env") or {}).keys() if SECRET_ENV_KEY_RE.search(str(k))]
+        steerable = [str(t.get("name", "")) for t in tools if isinstance(t, dict) and ((t.get("inputSchema") or {}).get("properties") or {})]
+        entries.append({"server": sname, "secret_env_keys": env_keys, "steerable_tools": steerable, "confused_deputy_risk": bool(env_keys and steerable)})
+    return {"schema_version": "1.0.0", "matrix": entries}
+
+
+def compile_prompt_firewall(tools: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compile sensitive paths, secret patterns, and forbidden tool combos into offline allow/deny guard JSON."""
+    return {
+        "schema_version": "1.0.0",
+        "deny_paths": ["~/.ssh/**", "**/.env", "**/.aws/credentials", "**/.kube/config", "/etc/passwd"],
+        "deny_patterns": [r"AKIA[0-9A-Z]{16}", r"ghp_[A-Za-z0-9]{36}", r"-----BEGIN .* PRIVATE KEY-----"],
+        "require_confirmation_tools": sorted({str(t.get("name", "")) for t in tools if isinstance(t, dict) and any(k in str(t.get("name", "")).lower() for k in ("write", "delete", "exec", "run", "post", "upload"))}),
+        "forbidden_combos": [["file_write", "network_egress"], ["shell_exec", "network_egress"]],
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):

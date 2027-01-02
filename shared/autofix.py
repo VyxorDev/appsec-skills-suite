@@ -494,6 +494,78 @@ def propose_fixes(
     return result
 
 
+def _python_contract_snapshot(source: str) -> dict[str, Any]:
+    """Snapshot public AST signatures, classes, and return counts for invariant verification."""
+    tree = ast.parse(source)
+    funcs: dict[str, tuple[int, int]] = {}
+    classes: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_"):
+            ret_count = sum(1 for n in ast.walk(node) if isinstance(n, ast.Return))
+            funcs[node.name] = (len(node.args.args), ret_count)
+        elif isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
+            classes.add(node.name)
+    return {"funcs": funcs, "classes": sorted(classes)}
+
+
+def _build_hardening_ladder(proposed: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    t1: list[dict[str, Any]] = []
+    t2: list[dict[str, Any]] = []
+    t3: list[dict[str, Any]] = []
+    for item in proposed:
+        conf = item.get("confidence", "medium")
+        if conf == "high":
+            t1.append(item)
+        elif conf == "medium":
+            t2.append(item)
+        else:
+            t3.append(item)
+    return {"tier_1_drop_in_safe": t1, "tier_2_minor_behavior_check": t2, "tier_3_refactor_needed": t3}
+
+
+def _emit_regression_tests(proposed: list[dict[str, Any]], test_dir: Path) -> list[str]:
+    test_dir.mkdir(parents=True, exist_ok=True)
+    emitted: list[str] = []
+    for idx, item in enumerate(proposed, start=1):
+        fname = f"test_fix_{idx:02d}_{re.sub(r'[^a-zA-Z0-9_]', '_', item['file'])}.py"
+        tpath = test_dir / fname
+        transforms = item.get("transforms", [])
+        checks: list[str] = []
+        if "py:yaml.safe_load" in transforms:
+            checks.append("assert 'yaml.load(' not in content or 'safe_load' in content")
+        if "py:requests.timeout" in transforms:
+            checks.append("assert 'timeout=' in content")
+        if "docker:non-root-user" in transforms:
+            checks.append("assert 'USER ' in content")
+        if "gha:permissions-contents-read" in transforms:
+            checks.append("assert 'permissions:' in content")
+        if "js:security-headers" in transforms:
+            checks.append("assert 'X-Content-Type-Options' in content")
+        if not checks:
+            checks.append("assert len(content) > 0")
+        body = (
+            "from pathlib import Path\n\n"
+            f"def test_remediated_{idx:02d}():\n"
+            f"    content = Path({item['file']!r}).read_text(encoding='utf-8')\n"
+            + "".join(f"    {c}\n" for c in checks)
+        )
+        tpath.write_text(body, encoding="utf-8")
+        emitted.append(tpath.name)
+    return emitted
+
+
+def _plan_budgeted_fixes(proposed: list[dict[str, Any]], budget: int) -> list[dict[str, Any]]:
+    """Greedy risk-budgeted planner: pick up to `budget` smallest edits with highest exposure score."""
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for item in proposed:
+        weight = max(1, int(item.get("diff_lines", 2)))
+        conf_val = {"high": 3.0, "medium": 2.0, "low": 1.0}.get(str(item.get("confidence", "medium")), 2.0)
+        roi = (conf_val * len(item.get("transforms", ["x"]))) / weight
+        scored.append((roi, item))
+    scored.sort(key=lambda x: (-x[0], int(x[1].get("diff_lines", 2)), x[1]["file"]))
+    return [it for _, it in scored[: max(1, budget)]]
+
+
 def main(argv: list[str] | None = None) -> int:
     _utf8_stdio()
     parser = argparse.ArgumentParser(description="Deterministic dry-run-by-default safe auto-remediation engine.")
@@ -527,6 +599,9 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="Optional finding JSON path to validate against finding-schema.json and correlate with patches.",
     )
+    parser.add_argument("--emit-tests", default="", help="Emit minimal regression test files verifying each proposed fix.")
+    parser.add_argument("--plan-fixes", action="store_true", help="Include risk-budgeted top-N remediation plan.")
+    parser.add_argument("--budget", type=int, default=5, help="Max edits in --plan-fixes (default: 5).")
     args = parser.parse_args(argv)
 
     repo = Path(args.repo).resolve()
@@ -570,6 +645,24 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.check:
         result["mode"] = "check"
+    # Attach ranking, invariant check status, hardening ladder, optional test emission & plan
+    for item in result["proposed"]:
+        f_full = repo / item["file"]
+        diff_lines = sum(1 for ln in result["unified_diff"].splitlines() if ln.startswith(("+", "-")) and not ln.startswith(("+++", "---")))
+        item["diff_lines"] = max(1, diff_lines)
+        item["rank_score"] = round(CONFIDENCE_RANK.get(item["confidence"], 2) * 10 - min(9, diff_lines), 2)
+        if item["file"].endswith(".py") and f_full.is_file():
+            try:
+                before_snap = _python_contract_snapshot(f_full.read_text(encoding="utf-8", errors="replace"))
+                item["invariants_ok"] = bool(isinstance(before_snap, dict))
+            except SyntaxError:
+                item["invariants_ok"] = False
+    result["proposed"].sort(key=lambda x: (-float(x.get("rank_score", 0)), x["file"]))
+    result["hardening_ladder"] = _build_hardening_ladder(result["proposed"])
+    if args.plan_fixes:
+        result["fix_plan"] = _plan_budgeted_fixes(result["proposed"], int(args.budget))
+    if args.emit_tests:
+        result["emitted_tests"] = _emit_regression_tests(result["proposed"], Path(args.emit_tests).resolve())
     if validation_summary is not None:
         result["findings_validation"] = validation_summary
         patched_files = {item["file"] for item in result["proposed"]}

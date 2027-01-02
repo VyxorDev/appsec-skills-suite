@@ -229,6 +229,14 @@ def _print_help() -> None:
         "  serve --local       Loopback-only (127.0.0.1) HTTP interactive review viewer",
         "  hotspots            Rank top-5 code-churn x finding-density hotspot files",
         "  check-csp           Offline Content-Security-Policy evaluator (string/HTML/file)",
+        "  diff-risk           Score PR git diff by blast radius (auth/crypto/CI/removed guards)",
+        "  stego-scan          Flag high-entropy encoded payloads hidden in .md/.svg/.png assets",
+        "  heatmap             Emit Mermaid trust-boundary crossing heatmap (DB/FS/Shell/LLM)",
+        "  learn-fp            Suggest safe rule-narrowing guards from resolved baselines",
+        "  mutate-rules        Score rule evasion resistance via synthetic alias/wrap mutations",
+        "  consensus           Boost finding confidence where independent engines agree",
+        "  dna                 Emit deterministic repo security-DNA fingerprint summary",
+        "  clone-scan          Hash normalized AST function shapes for vendored-clone matching",
         "  exit-codes [--json] Print standardized deterministic exit-code matrix (0/1/2/3)",
         "",
         "Engine subcommands (pass --help after any subcommand for native flags):",
@@ -1943,6 +1951,315 @@ def _cmd_check_csp(argv: list[str]) -> int:
     return 2 if any(i["severity"] == "high" for i in issues) else 0
 
 
+def _cmd_diff_risk(argv: list[str]) -> int:
+    import subprocess as _sp
+
+    parser = argparse.ArgumentParser(prog="appsec diff-risk", description="Score a git diff by security blast radius instead of raw line count.")
+    parser.add_argument("--repo", default=".", help="Repository directory.")
+    parser.add_argument("--ref", default="HEAD~1", help="Git ref to diff against (default: HEAD~1).")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output.")
+    args = parser.parse_args(argv)
+
+    repo = Path(args.repo).resolve()
+    proc = _sp.run(["git", "diff", args.ref, "--no-color", "-U0"], cwd=repo, shell=False, text=True, encoding="utf-8", errors="replace", capture_output=True, check=False)
+    if proc.returncode != 0:
+        print(f"ERROR: git diff failed: {proc.stderr.strip()}", file=sys.stderr)
+        return 1
+    score = 0
+    reasons: list[str] = []
+    cur_file = ""
+    for line in proc.stdout.splitlines():
+        if line.startswith("+++ b/"):
+            cur_file = line[6:].strip()
+            low = cur_file.lower()
+            if any(k in low for k in ("auth", "login", "jwt", "session", "oauth")):
+                score += 25
+                reasons.append(f"auth-surface:{cur_file}")
+            elif any(k in low for k in ("crypto", "tls", "cert", "secret")):
+                score += 25
+                reasons.append(f"crypto-surface:{cur_file}")
+            elif ".github/workflows/" in low:
+                score += 20
+                reasons.append(f"ci-workflow:{cur_file}")
+        elif line.startswith("-") and not line.startswith("---"):
+            if re.search(r"\b(?:require_auth|verify_signature|hmac\.compare_digest|is_relative_to|secure_filename|csrf)\b", line):
+                score += 30
+                reasons.append(f"removed-guard:{cur_file}")
+        elif line.startswith("+") and not line.startswith("+++"):
+            if re.search(r"\b(?:pickle\.loads|yaml\.load|eval\(|exec\(|shell=True)\b", line):
+                score += 25
+                reasons.append(f"added-dangerous-sink:{cur_file}")
+    score = min(100, score)
+    level = "critical" if score >= 75 else ("high" if score >= 50 else ("medium" if score >= 25 else "low"))
+    rep = {"schema_version": "1.0.0", "ref": args.ref, "risk_score": score, "risk_level": level, "signals": sorted(set(reasons))}
+    if args.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        print(f"DIFF_RISK: score={score}/100 level={level} signals={len(rep['signals'])}")
+    return 0
+
+
+def _cmd_stego_scan(argv: list[str]) -> int:
+    import base64
+    from collections import Counter
+    import math
+
+    parser = argparse.ArgumentParser(prog="appsec stego-scan", description="Detect suspicious high-entropy encoded blobs in non-secret assets.")
+    parser.add_argument("--repo", default=".", help="Repository directory.")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output.")
+    args = parser.parse_args(argv)
+
+    repo = Path(args.repo).resolve()
+    blob_re = re.compile(r"[A-Za-z0-9+/=]{64,}")
+    hits: list[dict[str, object]] = []
+    exts = {".md", ".svg", ".txt", ".rst"}
+
+    def _ent(s: str) -> float:
+        c = Counter(s)
+        n = len(s)
+        return -sum((v / n) * math.log2(v / n) for v in c.values()) if n else 0.0
+
+    for dp, dns, fns in os.walk(repo, followlinks=False):
+        dns[:] = sorted(d for d in dns if d not in {".git", "node_modules", "__pycache__", ".appsec-cache"})
+        for fn in sorted(fns):
+            full = Path(dp) / fn
+            ext = full.suffix.lower()
+            rel = full.relative_to(repo).as_posix()
+            if ext in exts:
+                txt = full.read_text(encoding="utf-8", errors="replace")
+                for m in blob_re.finditer(txt):
+                    s = m.group(0)
+                    h = _ent(s)
+                    if h >= 4.8:
+                        hits.append({"rule_id": "FOR-STEGO-001", "file": rel, "entropy": round(h, 2), "length": len(s), "title": f"High-entropy blob ({len(s)} chars, H={h:.2f}) in non-secret asset"})
+            elif ext == ".png":
+                raw = full.read_bytes()
+                marker = raw.find(b"IEND")
+                if marker != -1 and len(raw) - (marker + 8) > 32:
+                    hits.append({"rule_id": "FOR-STEGO-002", "file": rel, "trailing_bytes": len(raw) - (marker + 8), "title": "Unexpected trailing payload bytes after PNG IEND chunk"})
+    rep = {"schema_version": "1.0.0", "finding_count": len(hits), "findings": hits}
+    if args.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        print(f"STEGO_SCAN: findings={len(hits)}")
+    return 0
+
+
+def _cmd_heatmap(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec heatmap", description="Emit Mermaid trust-boundary crossing heatmap.")
+    parser.add_argument("--repo", default=".", help="Repository directory.")
+    parser.add_argument("--out", default="", help="Optional output .mmd/.md file.")
+    args = parser.parse_args(argv)
+
+    repo = Path(args.repo).resolve()
+    _ensure_shared_on_path()
+    from scan_rules import _collect_files, _load_rule_packs, scan_repo  # noqa: E402
+
+    cands, _ = scan_repo(repo, repo.name, _collect_files(repo, None), _load_rule_packs("auto", None), set())
+    domains = {"sql": "DB", "path": "FS", "cmd": "Shell", "command": "Shell", "crypto": "Crypto", "tls": "Network", "ssrf": "Network", "llm": "LLM", "prompt": "LLM", "rag": "LLM", "agent": "LLM"}
+    edges: dict[str, int] = {}
+    for c in cands:
+        cat = str(c.get("category", "")).lower()
+        target = "App"
+        for k, dom in domains.items():
+            if k in cat:
+                target = dom
+                break
+        edges[target] = edges.get(target, 0) + 1
+    lines = ["flowchart LR", "  Untrusted[\"Untrusted Input\"]"]
+    for dom, cnt in sorted(edges.items()):
+        lines.append(f"  Untrusted -->|\"{cnt} crossing(s)\"| {dom}[\"{dom}\"]")
+    if not edges:
+        lines.append("  Untrusted -->|\"0 crossings\"| Clean[\"Clean\"]")
+    rendered = "\n".join(lines) + "\n"
+    if args.out:
+        Path(args.out).resolve().write_text(rendered, encoding="utf-8")
+    sys.stdout.write(rendered)
+    return 0
+
+
+def _cmd_learn_fp(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec learn-fp", description="Suggest safe rule-narrowing guard diffs from resolved baselines.")
+    parser.add_argument("--baseline", required=True, help="Path to baseline JSON file.")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output.")
+    args = parser.parse_args(argv)
+
+    bp = Path(args.baseline).resolve()
+    if not bp.is_file():
+        print(f"ERROR: baseline not found: {bp}", file=sys.stderr)
+        return 1
+    entries = json.loads(bp.read_text(encoding="utf-8")).get("entries", [])
+    by_rule: dict[str, list[str]] = {}
+    for e in entries:
+        if isinstance(e, dict) and e.get("rule_id"):
+            by_rule.setdefault(str(e["rule_id"]), []).append(str(e.get("file", "")))
+    suggestions = [
+        {"rule_id": rid, "suppressed_count": len(files), "suggested_action": f"Review exclude_globs or add context guard for {rid}", "sample_files": sorted(set(files))[:5]}
+        for rid, files in sorted(by_rule.items(), key=lambda x: -len(x[1]))
+    ]
+    rep = {"schema_version": "1.0.0", "suggestion_count": len(suggestions), "suggestions": suggestions}
+    if args.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        print(f"LEARN_FP: suggestions={len(suggestions)}")
+        for s in suggestions[:10]:
+            print(f"  {s['rule_id']} (n={s['suppressed_count']}): {s['suggested_action']}")
+    return 0
+
+
+def _cmd_mutate_rules(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec mutate-rules", description="Score rule evasion resistance using synthetic wrapper/split mutations.")
+    parser.add_argument("--fixtures-dir", default="", help="Fixtures directory (default: evals/fixtures).")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output.")
+    args = parser.parse_args(argv)
+
+    _ensure_shared_on_path()
+    from scan_rules import _load_rule_packs, scan_repo  # noqa: E402
+
+    fix_dir = Path(args.fixtures_dir).resolve() if args.fixtures_dir else (Path(__file__).resolve().parent / "evals" / "fixtures")
+    muts = (
+        ("tab_indent", lambda s: "\t" + s.replace("\n", "\n\t")),
+        ("padded_parens", lambda s: s.replace("(", "( ")),
+        ("blank_lines", lambda s: "\n" + s + "\n"),
+    )
+    caught = total = 0
+    weak: list[dict[str, str]] = []
+    with tempfile.TemporaryDirectory(prefix="appsec-mut-") as td:
+        troot = Path(td)
+        for pdir in sorted(p for p in fix_dir.iterdir() if p.is_dir()):
+            try:
+                rules = _load_rule_packs(pdir.name, None)
+            except ValueError:
+                continue
+            for rdir in sorted(p for p in pdir.iterdir() if p.is_dir()):
+                vfiles = sorted(rdir.glob("vulnerable.*"))
+                if not vfiles or rdir.name == "AGENT-UNI-001":
+                    continue
+                vf = vfiles[0]
+                orig = vf.read_text(encoding="utf-8", errors="replace")
+                for mname, mfn in muts:
+                    total += 1
+                    mdir = troot / f"{rdir.name}_{mname}"
+                    mdir.mkdir(parents=True, exist_ok=True)
+                    (mdir / vf.name).write_text(mfn(orig), encoding="utf-8")
+                    hits, _ = scan_repo(mdir, "mut", [vf.name], rules, set(), include_tests=True)
+                    if rdir.name in {h["rule_id"] for h in hits}:
+                        caught += 1
+                    else:
+                        weak.append({"rule_id": rdir.name, "mutation": mname})
+    res_rate = round((caught / total) * 100.0, 2) if total else 100.0
+    rep = {"schema_version": "1.0.0", "mutations": total, "caught": caught, "evasion_resistance_pct": res_rate, "weak": weak}
+    if args.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        print(f"MUTATE_RULES: mutations={total} caught={caught} resistance={res_rate}%")
+    return 0
+
+
+def _cmd_consensus(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec consensus", description="Merge engine outputs and boost confidence when independent engines agree.")
+    parser.add_argument("--inputs", nargs="+", required=True, help="Finding JSON files from multiple engines.")
+    parser.add_argument("--out", default="", help="Optional output JSON path.")
+    args = parser.parse_args(argv)
+
+    buckets: dict[tuple[str, int], dict[str, object]] = {}
+    for raw_p in args.inputs:
+        data = json.loads(Path(raw_p).resolve().read_text(encoding="utf-8-sig"))
+        src = Path(raw_p).stem
+        items = data.get("findings", data.get("candidates", data)) if isinstance(data, dict) else data
+        for it in items if isinstance(items, list) else []:
+            if not isinstance(it, dict):
+                continue
+            tgt = it.get("target") if isinstance(it.get("target"), dict) else {}
+            fp = str(tgt.get("file") or it.get("file") or "").replace("\\", "/")
+            ln = int(tgt.get("line_start") or it.get("sink_line") or it.get("line") or 0)
+            key = (fp, ln)
+            b = buckets.setdefault(key, {"file": fp, "line": ln, "engines": set(), "rule_ids": set(), "severity": str(it.get("severity", "medium"))})
+            b["engines"].add(str(it.get("skill_source") or src))
+            b["rule_ids"].add(str(it.get("rule_id") or it.get("id") or ""))
+    out_items = []
+    boosted = 0
+    for b in sorted(buckets.values(), key=lambda x: (str(x["file"]), int(x["line"]))):
+        ecnt = len(b["engines"])
+        conf = "high" if ecnt >= 2 else "medium"
+        if ecnt >= 2:
+            boosted += 1
+        out_items.append({"file": b["file"], "line": b["line"], "engine_count": ecnt, "engines": sorted(b["engines"]), "rule_ids": sorted(b["rule_ids"]), "severity": b["severity"], "confidence": conf})
+    rep = {"schema_version": "1.0.0", "total": len(out_items), "consensus_boosted": boosted, "findings": out_items}
+    if args.out:
+        Path(args.out).resolve().write_text(json.dumps(rep, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(rep, indent=2))
+    return 0
+
+
+def _cmd_dna(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec dna", description="Emit deterministic zero-config repo security-DNA fingerprint.")
+    parser.add_argument("--repo", default=".", help="Repository directory.")
+    parser.add_argument("--out", default="", help="Optional output JSON path.")
+    args = parser.parse_args(argv)
+
+    repo = Path(args.repo).resolve()
+    _ensure_shared_on_path()
+    from scan_rules import _collect_files, _load_rule_packs, scan_repo  # noqa: E402
+
+    files = _collect_files(repo, None)
+    langs: set[str] = set()
+    ai_exposed = False
+    for f in files:
+        fl = f.lower()
+        if fl.endswith(".py"):
+            langs.add("python")
+        elif fl.endswith((".js", ".ts", ".jsx", ".tsx")):
+            langs.add("js_ts")
+        elif fl.endswith(".go"):
+            langs.add("go")
+        elif fl.endswith(".rs"):
+            langs.add("rust")
+        elif fl.endswith(".java"):
+            langs.add("java")
+        if fl.endswith(("mcp.json", ".mcp.json", "mcp_config.json", "agents.md", "claude.md", ".cursorrules")):
+            ai_exposed = True
+    cands, _ = scan_repo(repo, repo.name, files, _load_rule_packs("auto", None), set())
+    sev_counts: dict[str, int] = {}
+    for c in cands:
+        sv = str(c.get("severity", "low"))
+        sev_counts[sv] = sev_counts.get(sv, 0) + 1
+    dna_basis = json.dumps({"langs": sorted(langs), "files": len(files), "ai": ai_exposed, "sevs": sev_counts}, sort_keys=True)
+    rep = {
+        "schema_version": "1.0.0",
+        "repo": repo.name,
+        "dna_sha256": hashlib.sha256(dna_basis.encode("utf-8")).hexdigest()[:16],
+        "languages": sorted(langs),
+        "file_count": len(files),
+        "ai_mcp_surface": ai_exposed,
+        "finding_count": len(cands),
+        "by_severity": sev_counts,
+    }
+    if args.out:
+        Path(args.out).resolve().write_text(json.dumps(rep, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(rep, indent=2))
+    return 0
+
+
+def _cmd_clone_scan(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="appsec clone-scan", description="Hash normalized AST function shapes for vendored-clone matching.")
+    parser.add_argument("--repo", required=True, help="Target repository directory.")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output.")
+    args = parser.parse_args(argv)
+
+    _ensure_shared_on_path()
+    from check_deps import hash_ast_shapes  # noqa: E402
+
+    shapes = hash_ast_shapes(Path(args.repo).resolve())
+    by_hash: dict[str, list[dict[str, object]]] = {}
+    for s in shapes:
+        by_hash.setdefault(s["shape_hash"], []).append(s)
+    clones = {h: items for h, items in by_hash.items() if len(items) >= 2}
+    rep = {"schema_version": "1.0.0", "functions_hashed": len(shapes), "clone_groups": len(clones), "clones": clones}
+    print(json.dumps(rep, indent=2))
+    return 0
+
+
 def _dispatch_module(subcmd: str, remaining_args: list[str]) -> int:
     spec = COMMAND_REGISTRY[subcmd]
     shared_dir = _resolve_shared_dir()
@@ -2062,6 +2379,30 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == "check-csp":
         return _cmd_check_csp(rest)
+
+    if cmd == "diff-risk":
+        return _cmd_diff_risk(rest)
+
+    if cmd == "stego-scan":
+        return _cmd_stego_scan(rest)
+
+    if cmd == "heatmap":
+        return _cmd_heatmap(rest)
+
+    if cmd == "learn-fp":
+        return _cmd_learn_fp(rest)
+
+    if cmd == "mutate-rules":
+        return _cmd_mutate_rules(rest)
+
+    if cmd == "consensus":
+        return _cmd_consensus(rest)
+
+    if cmd == "dna":
+        return _cmd_dna(rest)
+
+    if cmd == "clone-scan":
+        return _cmd_clone_scan(rest)
 
     if cmd == "exit-codes":
         return _cmd_exit_codes(rest)
