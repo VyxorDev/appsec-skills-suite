@@ -9,6 +9,8 @@ import difflib
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -112,10 +114,15 @@ def _transform_workflow_yaml(text: str) -> tuple[str, list[str]]:
     return new_text, ["gha:permissions-contents-read"]
 
 
-def propose_fixes(repo: Path, apply: bool = False) -> dict[str, Any]:
+def propose_fixes(
+    repo: Path,
+    apply: bool = False,
+    verify_cmd: str | None = None,
+) -> dict[str, Any]:
     patches: list[str] = []
     proposed: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
+    backups: dict[Path, str] = {}
 
     for dirpath, dirnames, filenames in os.walk(repo, followlinks=False):
         dirnames[:] = sorted(d for d in dirnames if d.lower() not in EXCLUDED_DIRS)
@@ -162,9 +169,42 @@ def propose_fixes(repo: Path, apply: bool = False) -> dict[str, Any]:
                 patches.append(diff)
                 proposed.append({"file": rel, "transforms": transforms, "applied": apply})
                 if apply:
+                    backups[full] = raw
                     full.write_text(new_text, encoding="utf-8")
 
-    return {
+    verify_passed: bool | None = None
+    verify_returncode: int | None = None
+    verify_output = ""
+    rolled_back = False
+
+    if apply and backups and verify_cmd:
+        cmd_parts = shlex.split(verify_cmd, posix=(os.name != "nt"))
+        try:
+            proc = subprocess.run(
+                cmd_parts,
+                cwd=repo,
+                text=True,
+                capture_output=True,
+                timeout=300,
+                check=False,
+            )
+            verify_returncode = proc.returncode
+            verify_passed = proc.returncode == 0
+            combined = (proc.stdout or "") + (proc.stderr or "")
+            verify_output = combined[-2000:]
+        except (OSError, subprocess.SubprocessError) as exc:
+            verify_returncode = -1
+            verify_passed = False
+            verify_output = str(exc)
+
+        if not verify_passed:
+            for path, original in backups.items():
+                path.write_text(original, encoding="utf-8")
+            for item in proposed:
+                item["applied"] = False
+            rolled_back = True
+
+    result: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "repo": repo.name,
         "mode": "apply" if apply else "dry-run",
@@ -173,6 +213,14 @@ def propose_fixes(repo: Path, apply: bool = False) -> dict[str, Any]:
         "skipped": skipped,
         "unified_diff": "".join(patches),
     }
+    if verify_cmd:
+        result["verify_cmd"] = verify_cmd
+        result["verify_passed"] = verify_passed
+        result["verify_returncode"] = verify_returncode
+        result["rolled_back"] = rolled_back
+        if verify_output:
+            result["verify_output_tail"] = verify_output
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -181,7 +229,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", required=True, help="Target repository directory.")
     parser.add_argument("--out-patch", help="Optional output path for unified diff patch file.")
     parser.add_argument("--out-json", help="Optional output path for summary JSON.")
+    parser.add_argument("--diff", action="store_true", help="Print unified diff to stdout (dry-run preview).")
     parser.add_argument("--apply", action="store_true", help="Apply validated patches in place (default: dry-run).")
+    parser.add_argument(
+        "--verify-cmd",
+        default="",
+        help="Optional command (e.g. 'pytest') to run after --apply; rolls back all edits on non-zero exit.",
+    )
     args = parser.parse_args(argv)
 
     repo = Path(args.repo).resolve()
@@ -189,7 +243,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: repo directory not found: {repo}", file=sys.stderr)
         return 1
 
-    result = propose_fixes(repo, apply=bool(args.apply))
+    verify_cmd = args.verify_cmd.strip() or None
+    result = propose_fixes(repo, apply=bool(args.apply), verify_cmd=verify_cmd)
     if args.out_patch:
         p_out = Path(args.out_patch).resolve()
         p_out.parent.mkdir(parents=True, exist_ok=True)
@@ -200,9 +255,17 @@ def main(argv: list[str] | None = None) -> int:
         summary = {k: v for k, v in result.items() if k != "unified_diff"}
         j_out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
+    if args.diff and result["unified_diff"]:
+        sys.stdout.write(result["unified_diff"])
+
+    suffix = ""
+    if verify_cmd and result.get("verify_passed") is not None:
+        suffix = f" verify={'pass' if result['verify_passed'] else 'fail'} rolled_back={result['rolled_back']}"
     print(
-        f"AUTOFIX: mode={result['mode']} patches={result['patch_count']} skipped={len(result['skipped'])}"
+        f"AUTOFIX: mode={result['mode']} patches={result['patch_count']} skipped={len(result['skipped'])}{suffix}"
     )
+    if verify_cmd and result.get("verify_passed") is False:
+        return 2
     return 0
 
 

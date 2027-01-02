@@ -1049,20 +1049,238 @@ def scan_repo_taint(
                 suppressed_total += sf
 
     findings = _dedupe_findings(findings)
+    cross_lang_findings, cross_lang_edges, cross_lang_files = _scan_js_go_cross_file(repo, include_tests=include_tests)
+    findings = _dedupe_findings(findings + cross_lang_findings)
     return {
         "schema_version": SCHEMA_VERSION,
         "mode": "inter",
         "repo": repo.name,
-        "files_scanned": len(parsed_modules),
+        "files_scanned": len(parsed_modules) + cross_lang_files["js_ts"] + cross_lang_files["go"],
         "functions_indexed": len(fn_by_key),
         "max_depth": max_depth,
         "iterations_used": iterations_used,
         "truncated_by_cap": truncated,
         "syntax_errors_skipped": syntax_errors,
         "suppressed_count": suppressed_total,
+        "language_coverage": {
+            "python": len(parsed_modules),
+            "js_ts": cross_lang_files["js_ts"],
+            "go": cross_lang_files["go"],
+        },
+        "call_graph_edges": cross_lang_edges,
         "finding_count": len(findings),
         "findings": findings,
     }
+
+
+_JS_FN_DEF_RE = re.compile(
+    r"(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(([^)]*)\)"
+    r"|(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(([^)]*)\)\s*=>"
+)
+_JS_IMPORT_SYM_RE = re.compile(
+    r"""import\s*\{([^}]+)\}\s*from\s*["']([^"']+)["']"""
+    r"""|(?:const|let|var)\s*\{([^}]+)\}\s*=\s*require\(\s*["']([^"']+)["']\s*\)"""
+)
+_JS_SOURCE_RE = re.compile(r"\b(?:req\.(?:query|body|params|headers)|request\.(?:json|text)|process\.env)\b")
+_JS_SINK_RES: tuple[tuple[str, str, str, re.Pattern[str], str], ...] = (
+    ("TAINT-JS-CMD-001", "high", "CWE-78", re.compile(r"\b(?:exec|execSync|spawn|spawnSync)\s*\(\s*([^,\n)]+)"), "Command injection via tainted argument"),
+    ("TAINT-JS-EVAL-001", "high", "CWE-94", re.compile(r"\b(?:eval|Function)\s*\(\s*([^,\n)]+)"), "Code execution via tainted input"),
+    ("TAINT-JS-SQL-001", "high", "CWE-89", re.compile(r"\.query\s*\(\s*([^,\n)]+)"), "Potential SQL injection via tainted query"),
+    ("TAINT-JS-XSS-001", "medium", "CWE-79", re.compile(r"\binnerHTML\s*=\s*([^;\n]+)"), "Potential DOM XSS via tainted innerHTML"),
+)
+_GO_FN_DEF_RE = re.compile(r"^func\s+(?:\([^)]+\)\s+)?([A-Za-z_]\w*)\s*\(([^)]*)\)", re.MULTILINE)
+_GO_SOURCE_RE = re.compile(r"\b(?:r\.URL\.Query\(\)|r\.FormValue\(|r\.Header\.Get\(|os\.Args|os\.Getenv\()")
+_GO_SINK_RES: tuple[tuple[str, str, str, re.Pattern[str], str], ...] = (
+    ("TAINT-GO-CMD-001", "high", "CWE-78", re.compile(r"\bexec\.Command(?:Context)?\s*\(\s*([^)\n]+)"), "Command injection via tainted exec.Command"),
+    ("TAINT-GO-SQL-001", "high", "CWE-89", re.compile(r"\.(?:Query|Exec)(?:Context)?\s*\(\s*([^)\n]+)"), "Potential SQL injection via tainted query"),
+)
+_CALL_ARG_RE = re.compile(r"\b([A-Za-z_$][\w$]*)\s*\(([^)\n]*)\)")
+
+
+def _extract_param_names(raw_params: str) -> list[str]:
+    names: list[str] = []
+    for part in raw_params.split(","):
+        tok = part.strip().split("=")[0].split(":")[0].strip()
+        if not tok:
+            continue
+        # Go params like `cmd string`
+        first = tok.split()[0].lstrip("*&...")
+        if re.match(r"^[A-Za-z_$][\w$]*$", first):
+            names.append(first)
+    return names
+
+
+def _resolve_js_rel(caller_rel: str, spec: str, known_files: set[str]) -> str | None:
+    if not spec.startswith("."):
+        return None
+    base = Path(caller_rel).parent / spec
+    candidates = [
+        base.as_posix(),
+        f"{base.as_posix()}.js",
+        f"{base.as_posix()}.ts",
+        f"{base.as_posix()}.mjs",
+        f"{base.as_posix()}.cjs",
+        f"{base.as_posix()}.jsx",
+        f"{base.as_posix()}.tsx",
+        (base / "index.js").as_posix(),
+        (base / "index.ts").as_posix(),
+    ]
+    norm_known = {Path(p).as_posix(): p for p in known_files}
+    for cand in candidates:
+        norm = os.path.normpath(cand).replace("\\", "/")
+        if norm in norm_known:
+            return norm_known[norm]
+    return None
+
+
+def _scan_js_go_cross_file(
+    repo: Path,
+    *,
+    include_tests: bool = False,
+) -> tuple[list[dict[str, Any]], list[dict[str, str]], dict[str, int]]:
+    """Lightweight repo-wide cross-file symbol/import taint index for JS/TS and Go."""
+    js_exts = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
+    files_js: dict[str, str] = {}
+    files_go: dict[str, str] = {}
+    excluded = EXCLUDED_DIRS if include_tests else (EXCLUDED_DIRS | {"tests", "test", "__tests__"})
+
+    for dirpath, dirnames, filenames in os.walk(repo, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if d.lower() not in excluded)
+        for fname in sorted(filenames):
+            full = Path(dirpath) / fname
+            if full.is_symlink():
+                continue
+            ext = full.suffix.lower()
+            if ext not in js_exts and ext != ".go":
+                continue
+            try:
+                if full.stat().st_size > MAX_FILE_BYTES:
+                    continue
+                raw = full.read_bytes()
+                if b"\x00" in raw[:4096]:
+                    continue
+                text = raw.decode("utf-8", errors="replace")
+            except OSError:
+                continue
+            rel = full.relative_to(repo).as_posix()
+            if ext == ".go":
+                files_go[rel] = text
+            else:
+                files_js[rel] = text
+
+    findings: list[dict[str, Any]] = []
+    edges: list[dict[str, str]] = []
+
+    # 1. Index JS/TS functions that forward a parameter directly into a sink
+    js_known = set(files_js.keys())
+    js_sink_fns: dict[tuple[str, str], list[tuple[int, str, str, str, int, str]]] = {}
+    for rel, text in sorted(files_js.items()):
+        lines = text.splitlines()
+        for m in _JS_FN_DEF_RE.finditer(text):
+            fn_name = m.group(1) or m.group(3)
+            raw_params = m.group(2) if m.group(1) else (m.group(4) or "")
+            params = _extract_param_names(raw_params)
+            if not fn_name or not params:
+                continue
+            start_line = text.count("\n", 0, m.start()) + 1
+            body = "\n".join(lines[start_line - 1 : min(len(lines), start_line + 35)])
+            for rule_id, sev, cwe, s_re, title in _JS_SINK_RES:
+                for sm in s_re.finditer(body):
+                    arg_expr = sm.group(1)
+                    for idx, pname in enumerate(params):
+                        if re.search(rf"\b{re.escape(pname)}\b", arg_expr):
+                            sink_line = start_line + body.count("\n", 0, sm.start())
+                            js_sink_fns.setdefault((rel, fn_name), []).append((idx, rule_id, sev, cwe, sink_line, title))
+
+    # Trace JS/TS callers importing those helpers with tainted inputs
+    for rel, text in sorted(files_js.items()):
+        imported: dict[str, str] = {}
+        for im in _JS_IMPORT_SYM_RE.finditer(text):
+            raw_syms = im.group(1) or im.group(3) or ""
+            spec = im.group(2) or im.group(4) or ""
+            target_rel = _resolve_js_rel(rel, spec, js_known)
+            if not target_rel:
+                continue
+            for sym in raw_syms.split(","):
+                parts = sym.strip().split(" as ")
+                orig = parts[0].strip()
+                alias = parts[1].strip() if len(parts) > 1 else orig
+                if orig:
+                    imported[alias] = f"{target_rel}:{orig}"
+                    edges.append({"from": rel, "to": target_rel, "symbol": orig, "lang": "js_ts"})
+
+        for line_idx, line in enumerate(text.splitlines(), start=1):
+            if not _JS_SOURCE_RE.search(line):
+                continue
+            for cm in _CALL_ARG_RE.finditer(line):
+                cname, args_str = cm.group(1), cm.group(2)
+                fq = imported.get(cname)
+                if not fq or not _JS_SOURCE_RE.search(args_str):
+                    continue
+                target_rel, target_fn = fq.rsplit(":", 1)
+                for _pidx, rule_id, sev, cwe, sink_line, title in js_sink_fns.get((target_rel, target_fn), []):
+                    findings.append(
+                        {
+                            "rule_id": rule_id,
+                            "severity": sev,
+                            "cwe": cwe,
+                            "title": f"{title} (cross-file {rel} -> {target_rel}:{target_fn})",
+                            "file": rel,
+                            "line": line_idx,
+                            "sink_file": target_rel,
+                            "sink_line": sink_line,
+                            "scope": cname,
+                            "call_chain": [f"{rel}:{line_idx}", f"{target_rel}:{target_fn}:{sink_line}"],
+                            "language": "js_ts",
+                        }
+                    )
+
+    # 2. Index Go package-local functions that forward a parameter into a sink
+    go_sink_fns: dict[str, list[tuple[str, int, str, str, str, int, str]]] = {}
+    for rel, text in sorted(files_go.items()):
+        lines = text.splitlines()
+        for m in _GO_FN_DEF_RE.finditer(text):
+            fn_name = m.group(1)
+            params = _extract_param_names(m.group(2) or "")
+            if not fn_name or not params:
+                continue
+            start_line = text.count("\n", 0, m.start()) + 1
+            body = "\n".join(lines[start_line - 1 : min(len(lines), start_line + 35)])
+            for rule_id, sev, cwe, s_re, title in _GO_SINK_RES:
+                for sm in s_re.finditer(body):
+                    arg_expr = sm.group(1)
+                    for idx, pname in enumerate(params):
+                        if re.search(rf"\b{re.escape(pname)}\b", arg_expr):
+                            sink_line = start_line + body.count("\n", 0, sm.start())
+                            go_sink_fns.setdefault(fn_name, []).append((rel, idx, rule_id, sev, cwe, sink_line, title))
+
+    for rel, text in sorted(files_go.items()):
+        for line_idx, line in enumerate(text.splitlines(), start=1):
+            if not _GO_SOURCE_RE.search(line):
+                continue
+            for cm in _CALL_ARG_RE.finditer(line):
+                cname, args_str = cm.group(1), cm.group(2)
+                if cname not in go_sink_fns or not _GO_SOURCE_RE.search(args_str):
+                    continue
+                for target_rel, _pidx, rule_id, sev, cwe, sink_line, title in go_sink_fns[cname]:
+                    edges.append({"from": rel, "to": target_rel, "symbol": cname, "lang": "go"})
+                    findings.append(
+                        {
+                            "rule_id": rule_id,
+                            "severity": sev,
+                            "cwe": cwe,
+                            "title": f"{title} (cross-file {rel} -> {target_rel}:{cname})",
+                            "file": rel,
+                            "line": line_idx,
+                            "sink_file": target_rel,
+                            "sink_line": sink_line,
+                            "scope": cname,
+                            "call_chain": [f"{rel}:{line_idx}", f"{target_rel}:{cname}:{sink_line}"],
+                            "language": "go",
+                        }
+                    )
+
+    return findings, edges[:200], {"js_ts": len(files_js), "go": len(files_go)}
 
 
 def main(argv: list[str] | None = None) -> int:

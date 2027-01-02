@@ -23,6 +23,7 @@ from check_deps import (  # noqa: E402
     _parse_package_json,
     _parse_package_lock_json,
     _parse_requirements_txt,
+    suggest_upgrade_hint,
 )
 from comment_stripper import strip_comments_preserve_lines  # noqa: E402
 
@@ -490,17 +491,23 @@ def analyze_reachability(repo: Path) -> dict[str, Any]:
                 reason = "no_static_import_or_script_reference"
 
         counts[cls] += 1
-        results.append(
-            {
-                **dep,
-                "classification": cls,
-                "reason": reason,
-                "vex_state": vex_state,
-                "vex_justification": vex_just,
-                "import_sites": prod_sites if prod_sites else test_sites,
-                "call_site_count": prod_calls,
-            }
+        upgrade_hint = (
+            suggest_upgrade_hint(eco, name, str(dep.get("spec") or ""))
+            if cls == "reachable"
+            else None
         )
+        entry: dict[str, Any] = {
+            **dep,
+            "classification": cls,
+            "reason": reason,
+            "vex_state": vex_state,
+            "vex_justification": vex_just,
+            "import_sites": prod_sites if prod_sites else test_sites,
+            "call_site_count": prod_calls,
+        }
+        if upgrade_hint is not None:
+            entry["upgrade_hint"] = upgrade_hint
+        results.append(entry)
 
     return {
         "schema_version": SCHEMA_VERSION,

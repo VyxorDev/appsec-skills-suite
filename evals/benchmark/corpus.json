@@ -1,0 +1,70 @@
+{
+  "schema_version": "1.0.0",
+  "description": "Minimal golden TP/FP regression corpus for rule-pack precision/recall benchmarking.",
+  "cases": [
+    {
+      "id": "web-sql-tp",
+      "pack": "web_api",
+      "filename": "db.py",
+      "content": "cursor.execute(f\"SELECT * FROM users WHERE id={user_id}\")\n",
+      "expected_rules": ["WEB-SQL-001"],
+      "forbidden_rules": []
+    },
+    {
+      "id": "web-sql-safe-fp",
+      "pack": "web_api",
+      "filename": "db_safe.py",
+      "content": "cursor.execute(\"SELECT * FROM users WHERE id=?\", (user_id,))\n",
+      "expected_rules": [],
+      "forbidden_rules": ["WEB-SQL-001"]
+    },
+    {
+      "id": "web-cmd-shell-tp",
+      "pack": "web_api",
+      "filename": "cmd.py",
+      "content": "import subprocess\nsubprocess.run(user_cmd, shell=True)\n",
+      "expected_rules": ["WEB-CMD-001"],
+      "forbidden_rules": []
+    },
+    {
+      "id": "web-cmd-safe-fp",
+      "pack": "web_api",
+      "filename": "cmd_safe.py",
+      "content": "import subprocess\nsubprocess.run(['echo', 'ok'], shell=False)\n",
+      "expected_rules": [],
+      "forbidden_rules": ["WEB-CMD-001"]
+    },
+    {
+      "id": "js-eval-tp",
+      "pack": "js_ts_frontend",
+      "filename": "handler.js",
+      "content": "const out = eval(req.query.expr);\n",
+      "expected_rules": ["JS-EVAL-001"],
+      "forbidden_rules": []
+    },
+    {
+      "id": "js-comment-fp",
+      "pack": "js_ts_frontend",
+      "filename": "notes.js",
+      "content": "// do not use eval(req.query.expr)\nconst ok = JSON.parse(body);\n",
+      "expected_rules": [],
+      "forbidden_rules": ["JS-EVAL-001"]
+    },
+    {
+      "id": "js-xss-tp",
+      "pack": "js_ts_frontend",
+      "filename": "render.js",
+      "content": "el.innerHTML = req.query.html;\n",
+      "expected_rules": ["JS-XSS-001"],
+      "forbidden_rules": []
+    },
+    {
+      "id": "js-xss-sanitized-fp",
+      "pack": "js_ts_frontend",
+      "filename": "render_safe.js",
+      "content": "el.innerHTML = DOMPurify.sanitize(req.query.html);\n",
+      "expected_rules": [],
+      "forbidden_rules": ["JS-XSS-001"]
+    }
+  ]
+}

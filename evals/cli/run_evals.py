@@ -45,18 +45,18 @@ def main() -> int:
     assert "2.8.0" in pv.stdout, pv.stdout
     print("PASS: appsec.py --version prints 2.8.0 and exits 0")
 
-    # 2. list --json covers all 28 modules and every file exists
+    # 2. list --json covers all 29 modules and every file exists
     pl = _run(["list", "--json"])
     assert pl.returncode == 0, pl.stderr
     list_data = json.loads(pl.stdout)
-    assert list_data["count"] == 28, list_data
-    assert len(list_data["commands"]) == 28, list_data
+    assert list_data["count"] == 29, list_data
+    assert len(list_data["commands"]) == 29, list_data
     listed_modules = {c["module"] for c in list_data["commands"]}
     actual_modules = {p.name for p in SHARED_DIR.glob("*.py") if p.name != "__init__.py"}
     assert listed_modules == actual_modules, f"mismatch: {listed_modules ^ actual_modules}"
     for mod in listed_modules:
         assert (SHARED_DIR / mod).is_file(), f"missing module: {mod}"
-    print("PASS: appsec.py list --json registers all 28 shared/*.py modules with zero orphans")
+    print("PASS: appsec.py list --json registers all 29 shared/*.py modules with zero orphans")
 
     # 3. doctor exits 0 and confirms 8 packs / 51 rules
     pd = _run(["doctor", "--json"])

@@ -244,6 +244,37 @@ def build_sarif(
     }
 
 
+def build_pr_review_comments(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Build GitHub PR inline review comment payloads with concise remediation notes."""
+    comments: list[dict[str, Any]] = []
+    for rec in findings:
+        target = rec.get("target") if isinstance(rec.get("target"), dict) else {}
+        path = _normalize_posix_uri(str(target.get("file") or ""), "")
+        line_no = target.get("line_start") or rec.get("line")
+        if not path or path == "unknown" or not isinstance(line_no, int) or isinstance(line_no, bool) or line_no < 1:
+            continue
+        sev = str(rec.get("severity", "medium")).upper()
+        title = str(rec.get("title") or rec.get("id") or "Security finding")
+        remediation = str(
+            rec.get("remediation")
+            or (rec.get("evidence") or {}).get("summary")
+            or "Review and remediate this finding."
+        ).strip()
+        cwe = str(rec.get("cwe") or "").strip()
+        meta = f" ({cwe})" if cwe else ""
+        body = f"**[{sev}]** {title}{meta}\n\nRemediation: {remediation}"
+        comments.append(
+            {
+                "path": path,
+                "line": line_no,
+                "side": "RIGHT",
+                "severity": sev.lower(),
+                "body": body,
+            }
+        )
+    return comments
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Validate finding JSON and export OASIS SARIF 2.1.0."
@@ -251,6 +282,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input", required=True, help="Input finding JSON file (object or array).")
     parser.add_argument("--output", required=True, help="Output SARIF 2.1.0 file path.")
     parser.add_argument("--category", default="appsec-skills-suite", help="SARIF automationDetails.id category (default: appsec-skills-suite).")
+    parser.add_argument(
+        "--emit-pr-comments",
+        default="",
+        help="Optional output JSON path for GitHub PR inline review comments.",
+    )
     parser.add_argument(
         "--framework",
         default="none",
@@ -302,6 +338,11 @@ def main(argv: list[str] | None = None) -> int:
     sarif = build_sarif(records, category=args.category, framework=args.framework, framework_posture=posture_obj)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(sarif, indent=2) + "\n", encoding="utf-8")
+    if args.emit_pr_comments:
+        comments = build_pr_review_comments(records)
+        comments_path = Path(args.emit_pr_comments).resolve()
+        comments_path.parent.mkdir(parents=True, exist_ok=True)
+        comments_path.write_text(json.dumps(comments, indent=2) + "\n", encoding="utf-8")
     rule_count = len(sarif["runs"][0]["tool"]["driver"]["rules"])
     print(f"EXPORTED: rules={rule_count} results={len(records)} out={output_path}")
     return 0
