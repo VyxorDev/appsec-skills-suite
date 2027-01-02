@@ -45,7 +45,7 @@ def run_benchmark(
     case_results: list[dict[str, Any]] = []
 
     with tempfile.TemporaryDirectory(prefix="appsec-bench-") as tmp:
-        tmp_dir = Path(tmp)
+        tmp_dir = Path(tmp).resolve()
         for case in cases:
             cid = str(case["id"])
             pack = str(case["pack"])
@@ -58,7 +58,7 @@ def run_benchmark(
             case_dir.mkdir(parents=True, exist_ok=True)
             target_file = case_dir / filename
             target_file.parent.mkdir(parents=True, exist_ok=True)
-            target_file.write_text(content, encoding="utf-8")
+            target_file.write_text(content, encoding="utf-8", newline="\n")
 
             rules = _load_rule_packs(pack, None)
             rel_files = [target_file.relative_to(case_dir).as_posix()]
