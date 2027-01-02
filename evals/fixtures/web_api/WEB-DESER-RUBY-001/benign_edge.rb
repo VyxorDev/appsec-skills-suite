@@ -1,4 +1,5 @@
-# Replaced Marshal.load(data) with JSON.parse
-def ok(s)
-  JSON.parse(s)
+require 'json'
+
+def parse_payload(raw)
+  JSON.parse(raw, symbolize_names: true)
 end

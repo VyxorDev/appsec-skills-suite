@@ -1,3 +1,7 @@
 #!/bin/sh
-# Avoid unquoted rm -rf $TARGET_DIR
-echo "cleaning $TARGET_DIR"
+set -eu
+clean_dir() {
+    TARGET_DIR="$1"
+    rm -rf -- "$TARGET_DIR"
+    printf 'removed %s\n' "$TARGET_DIR"
+}

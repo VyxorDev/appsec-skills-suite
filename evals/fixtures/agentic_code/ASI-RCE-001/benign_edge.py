@@ -1,3 +1,8 @@
+import ast
 import json
-def handle(response):
-    return json.loads(response)  # never eval(response)
+
+def parse_structured(response: str) -> dict:
+    return json.loads(response)
+
+def parse_literal(expr: str):
+    return ast.literal_eval(expr)

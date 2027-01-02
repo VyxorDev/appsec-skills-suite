@@ -1,2 +1,4 @@
-// Avoid eval(input)
-const parsed = JSON.parse(raw);
+export function parseConfig(raw) {
+  const data = JSON.parse(raw);
+  return Object.freeze(data);
+}

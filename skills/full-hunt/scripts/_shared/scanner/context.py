@@ -23,6 +23,9 @@ _CTX_RULES = frozenset(
         "WEB-SSRF-001",
         "WEB-PATH-001",
         "WEB-REDIR-001",
+        "WEB-DEBUG-001",
+        "WEB-COOKIE-001",
+        "WEB-SSTI-001",
         "SYS-PATH-001",
         "SYS-C-CMD-001",
         "CFFI-FMT-001",
@@ -268,8 +271,15 @@ def _context_suppresses_hit(
         tree, doc_lines = ast_cache[rel]
         if tree is None:
             return False
-        if rule_id == "WEB-SSRF-001" and line_no in doc_lines:
+        if rule_id in ("WEB-SSRF-001", "WEB-DEBUG-001", "WEB-COOKIE-001", "WEB-SSTI-001") and line_no in doc_lines:
             return True
+        if rule_id in ("WEB-PATH-001", "WEB-SSTI-001"):
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.lineno == line_no:
+                    if rule_id == "WEB-PATH-001" and node.name == "send_file":
+                        return True
+                    if rule_id == "WEB-SSTI-001" and node.name == "render_template_string":
+                        return True
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call) or getattr(node, "lineno", 0) != line_no:
                 continue

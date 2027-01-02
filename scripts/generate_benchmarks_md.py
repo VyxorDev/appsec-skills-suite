@@ -207,6 +207,32 @@ def main() -> int:
     for sname, sstatus, sdur in eval_rows:
         lines.append(f"| `{sname}` | {sstatus} | {sdur} |")
 
+    oss_path = REPO_ROOT / "evals" / "benchmark" / "oss_results.json"
+    if oss_path.is_file():
+        oss_data = json.loads(oss_path.read_text(encoding="utf-8"))
+        oss_rows = oss_data.get("results", [])
+        if oss_rows:
+            lines.extend([
+                "",
+                "## Live Pinned OSS Benchmarks",
+                "",
+                "Measured via `python scripts/benchmark_oss.py --run-live --out evals/benchmark/oss_results.json` against pinned 40-char commit SHAs:",
+                "",
+                "| Repo | Commit | Kind | Files | Merged Findings | Findings/File | CWE Recall | Rate |",
+                "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+            ])
+            for r in oss_rows:
+                sha12 = str(r.get("commit", ""))[:12]
+                if "error" in r:
+                    lines.append(f"| `{r.get('repo')}` | `{sha12}` | `{r.get('kind')}` | — | — | — | error | — |")
+                else:
+                    rec_val = r.get("cwe_recall")
+                    rec_str = f"{rec_val:.4f} ({len(r.get('hit_cwes', []))}/{len(r.get('expected_cwes', []))})" if rec_val is not None else "n/a (clean)"
+                    lines.append(
+                        f"| `{r.get('repo')}` | `{sha12}` | `{r.get('kind')}` | {r.get('files_scanned')} | "
+                        f"{r.get('merged_findings')} | {r.get('finding_density_per_file'):.4f} | {rec_str} | {r.get('files_per_sec')} files/s |"
+                    )
+
     lines.extend([
         "",
         "## Reproduce Locally",

@@ -1,0 +1,152 @@
+{
+  "schema_version": "1.0.0",
+  "mode": "live",
+  "results": [
+    {
+      "schema_version": "1.2.0",
+      "engine": "recall",
+      "repo": "pallets_flask",
+      "files_scanned": 80,
+      "elapsed_ms": 2125.0,
+      "files_per_sec": 37.6,
+      "scan_findings": 22,
+      "taint_findings": 1,
+      "merged_findings": 23,
+      "found_cwes": [
+        "CWE-1336",
+        "CWE-22",
+        "CWE-307",
+        "CWE-400",
+        "CWE-94"
+      ],
+      "expected_cwes": [],
+      "hit_cwes": [],
+      "missed_cwes": [],
+      "cwe_recall": null,
+      "passed": true,
+      "kind": "clean-oss",
+      "commit": "49943b5a94413a530761350f04e896f76e8d620e",
+      "finding_density_per_file": 0.2875
+    },
+    {
+      "schema_version": "1.2.0",
+      "engine": "recall",
+      "repo": "psf_requests",
+      "files_scanned": 62,
+      "elapsed_ms": 2125.0,
+      "files_per_sec": 29.2,
+      "scan_findings": 2,
+      "taint_findings": 0,
+      "merged_findings": 2,
+      "found_cwes": [
+        "CWE-22",
+        "CWE-400"
+      ],
+      "expected_cwes": [],
+      "hit_cwes": [],
+      "missed_cwes": [],
+      "cwe_recall": null,
+      "passed": true,
+      "kind": "clean-oss",
+      "commit": "c184a0aa7339f34552864ca8adcd1b9b5191e9ea",
+      "finding_density_per_file": 0.0323
+    },
+    {
+      "schema_version": "1.2.0",
+      "engine": "recall",
+      "repo": "expressjs_express",
+      "files_scanned": 106,
+      "elapsed_ms": 984.0,
+      "files_per_sec": 107.7,
+      "scan_findings": 4,
+      "taint_findings": 2,
+      "merged_findings": 5,
+      "found_cwes": [
+        "CWE-22",
+        "CWE-307",
+        "CWE-601"
+      ],
+      "expected_cwes": [],
+      "hit_cwes": [],
+      "missed_cwes": [],
+      "cwe_recall": null,
+      "passed": true,
+      "kind": "clean-oss",
+      "commit": "2b40687138943154feb41dbf378b3c795db54c72",
+      "finding_density_per_file": 0.0472
+    },
+    {
+      "schema_version": "1.2.0",
+      "engine": "recall",
+      "repo": "OWASP_NodeGoat",
+      "files_scanned": 75,
+      "elapsed_ms": 813.0,
+      "files_per_sec": 92.3,
+      "scan_findings": 8,
+      "taint_findings": 5,
+      "merged_findings": 9,
+      "found_cwes": [
+        "CWE-307",
+        "CWE-601",
+        "CWE-78",
+        "CWE-79",
+        "CWE-94"
+      ],
+      "expected_cwes": [
+        "CWE-601",
+        "CWE-78",
+        "CWE-79",
+        "CWE-94"
+      ],
+      "hit_cwes": [
+        "CWE-601",
+        "CWE-78",
+        "CWE-79",
+        "CWE-94"
+      ],
+      "missed_cwes": [],
+      "cwe_recall": 1.0,
+      "passed": true,
+      "kind": "vulnerable-ref",
+      "commit": "c5cb68a7084e4ae7dcc60e6a98768720a81841e8",
+      "finding_density_per_file": 0.12
+    },
+    {
+      "schema_version": "1.2.0",
+      "engine": "recall",
+      "repo": "we45_Vulnerable-Flask-App",
+      "files_scanned": 18,
+      "elapsed_ms": 766.0,
+      "files_per_sec": 23.5,
+      "scan_findings": 9,
+      "taint_findings": 1,
+      "merged_findings": 9,
+      "found_cwes": [
+        "CWE-1336",
+        "CWE-22",
+        "CWE-307",
+        "CWE-327",
+        "CWE-400",
+        "CWE-502",
+        "CWE-89",
+        "CWE-916"
+      ],
+      "expected_cwes": [
+        "CWE-1336",
+        "CWE-502",
+        "CWE-89"
+      ],
+      "hit_cwes": [
+        "CWE-1336",
+        "CWE-502",
+        "CWE-89"
+      ],
+      "missed_cwes": [],
+      "cwe_recall": 1.0,
+      "passed": true,
+      "kind": "vulnerable-ref",
+      "commit": "b6a4f97afd466e83e1f60781494252dec1c37039",
+      "finding_density_per_file": 0.5
+    }
+  ]
+}

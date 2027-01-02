@@ -1,3 +1,10 @@
 package main
-// encoding/json preferred over gob.NewDecoder(r)
-func ok() {}
+
+import (
+	"encoding/json"
+	"io"
+)
+
+func decodeMessage(r io.Reader, out any) error {
+	return json.NewDecoder(io.LimitReader(r, 65536)).Decode(out)
+}

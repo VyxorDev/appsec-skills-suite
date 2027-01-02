@@ -207,11 +207,14 @@ def scan_repo_taint(
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 fn_init_env: dict[str, TaintState] = {}
-                is_gql_resolver = node.name.startswith("resolve_") or any(
-                    any(tok in _dotted_name(dec.func if isinstance(dec, ast.Call) else dec).lower() for tok in ("strawberry.field", "strawberry.mutation", "query.field", "mutation.field", "gql"))
-                    for dec in node.decorator_list
-                )
                 arg_names = [a.arg for a in node.args.args]
+                is_gql_resolver = (
+                    (node.name.startswith("resolve_") and "info" in arg_names[:3])
+                    or any(
+                        any(tok in _dotted_name(dec.func if isinstance(dec, ast.Call) else dec).lower() for tok in ("strawberry.field", "strawberry.mutation", "query.field", "mutation.field", "gql"))
+                        for dec in node.decorator_list
+                    )
+                )
                 is_grpc_handler = (
                     len(arg_names) >= 3
                     and arg_names[0] == "self"

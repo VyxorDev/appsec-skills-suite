@@ -1,2 +1,4 @@
-localStorage.setItem('ui_density', 'compact');
-// Never call localStorage.setItem('access_token', ...)
+export function savePreferences(prefs) {
+  localStorage.setItem("ui_density", prefs.density);
+  localStorage.setItem("theme_mode", prefs.theme);
+}

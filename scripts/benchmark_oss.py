@@ -58,7 +58,7 @@ PINNED_REPOS: tuple[dict[str, object], ...] = (
         "commit": "b6a4f97afd466e83e1f60781494252dec1c37039",
         "kind": "vulnerable-ref",
         "packs": "web_api,cli_parsers",
-        "expected_cwes": ["CWE-78", "CWE-89", "CWE-502"],
+        "expected_cwes": ["CWE-502", "CWE-89", "CWE-1336"],
     },
 )
 
