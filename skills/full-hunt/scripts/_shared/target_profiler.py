@@ -93,6 +93,8 @@ def _select_rule_packs(archetypes: set[str]) -> list[str]:
         packs.append("cli_parsers")
     if "systems-native" in archetypes:
         packs.append("systems_go_rust")
+    if "c-ffi" in archetypes:
+        packs.append("c_ffi_memory")
     if "cicd-iac" in archetypes:
         packs.append("cicd_iac")
     if "agent-supply-chain" in archetypes:
@@ -225,6 +227,8 @@ def profile_target(repo: Path, scope_path: str | None, url: str | None, out_dir_
         suffix = Path(rel).suffix.lower()
         if suffix in {".c", ".h", ".cpp", ".cc", ".hpp", ".rs", ".go"}:
             archetypes.add("systems-native")
+        if suffix in {".c", ".h", ".cpp", ".cc", ".hpp"}:
+            archetypes.add("c-ffi")
         if low.startswith(".github/workflows/") or low.endswith(".tf") or "dockerfile" in low or "docker-compose" in low:
             archetypes.add("cicd-iac")
         if _is_agent_supply_chain_marker(rel):

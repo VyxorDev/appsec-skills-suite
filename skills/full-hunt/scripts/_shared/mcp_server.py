@@ -37,7 +37,7 @@ from validate_finding import DEFAULT_SCHEMA_PATH, load_json, validate_finding  #
 from validate_skill import parse_frontmatter  # noqa: E402
 
 SERVER_NAME = "appsec-skills-suite"
-SERVER_VERSION = "2.6.0"
+SERVER_VERSION = "2.7.0"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2024-11-05")
 
 JSONRPC_PARSE_ERROR = -32700
